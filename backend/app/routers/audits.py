@@ -1113,6 +1113,7 @@ def submit_audit(
     batch_start = cand.get("batch_start_date") or snapshot.get("batch_start_date")
     batch_end = cand.get("batch_end_date") or snapshot.get("batch_end_date")
     course_info = calculate_course_duration(batch_start, batch_end)
+    cand_state = get_candidate_state(cand) or cand.get("state_name") or snapshot.get("state_name")
 
     for emp_dict in authoritative_employers:
         emp_name = emp_dict.get("employer_name") or "Employer"
@@ -1124,6 +1125,7 @@ def submit_audit(
             course_duration_info=course_info,
             state_min_wage=emp_state_wage,
             employer_name=emp_name,
+            candidate_state=cand_state,
         )
 
         if not ctc_val["is_valid"]:
@@ -1702,7 +1704,10 @@ def get_audit_statement(
         "documents": docs,
         "uploaded_documents": docs,
         "audit": audit,
+        "document_audit": audit.get("document_audit") or {} if audit else {},
         "l2_document_reviews": ((audit and audit.get("document_audit")) or {}).get("l2_document_reviews") or {},
+        "l3_document_reviews": ((audit and audit.get("document_audit")) or {}).get("l3_document_reviews") or {},
+        "l4_document_reviews": ((audit and audit.get("document_audit")) or {}).get("l4_document_reviews") or {},
         "l2_approval": ((audit and audit.get("signoff_details")) or {}).get("l2_approval") or None,
         "l1_original_submission": ((audit and audit.get("signoff_details")) or {}).get("l1_original_submission") or None,
         "submitter": ((audit and audit.get("signoff_details")) or {}).get("submitter") or None,
@@ -2791,6 +2796,80 @@ def sync_candidate_audit_documents(
 
 
 
+@router.post("/l4-review/checklist")
+def update_l4_document_checklist(
+    candidate_id: int,
+    payload: L2ChecklistUpdateRequest,
+    user: CurrentUser = Depends(require_roles("L4_LEADER", "ADMIN")),
+):
+    """Save persistent per-document review state for L4 Business Leader verification.
+
+    Explicit leadership review action is recorded per document and stored in placement_audits.
+    """
+    _check_candidate_centre(user, candidate_id)
+
+    # 1. Fetch existing audit
+    res = (
+        supabase.table("placement_audits")
+        .select("*")
+        .eq("candidate_id", candidate_id)
+        .limit(1)
+        .execute()
+    )
+    if not res.data:
+        raise HTTPException(404, f"No placement audit found for candidate {candidate_id}.")
+    audit = res.data[0]
+
+    current_stages = extract_review_stages(audit)
+    if current_stages["bl_status"] == "Approved":
+        raise HTTPException(400, "BL checklist cannot be modified after audit has been approved by Business Leader.")
+
+    # 2. Fetch candidate documents to validate document IDs
+    doc_res = (
+        supabase.table("candidate_documents")
+        .select("id,document_type,reporting_month,reporting_year,file_name")
+        .eq("candidate_id", candidate_id)
+        .neq("upload_status", "FAILED")
+        .execute()
+    )
+    valid_doc_ids = {str(d["id"]) for d in (doc_res.data or [])}
+
+    # 3. Update l4_document_reviews in document_audit
+    doc_audit = audit.get("document_audit") or {}
+    l4_reviews = doc_audit.get("l4_document_reviews") or {}
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    for doc_id, val in payload.reviewed_documents.items():
+        doc_id_str = str(doc_id)
+        if doc_id_str not in valid_doc_ids:
+            continue
+        is_reviewed = val if isinstance(val, bool) else bool(val.get("reviewed") if isinstance(val, dict) else False)
+        notes = val.get("notes") if isinstance(val, dict) else None
+        l4_reviews[doc_id_str] = {
+            "reviewed": is_reviewed,
+            "reviewed_at": now_iso,
+            "reviewed_by": user.full_name or "Business Leader",
+            "user_id": user.id,
+            "notes": notes,
+        }
+
+    doc_audit["l4_document_reviews"] = l4_reviews
+
+    # 4. Save to DB
+    supabase.table("placement_audits").update({
+        "document_audit": doc_audit,
+        "updated_at": now_iso,
+    }).eq("id", audit["id"]).execute()
+
+    return {
+        "status": "success",
+        "candidate_id": candidate_id,
+        "l4_document_reviews": l4_reviews,
+        "updated_at": now_iso,
+    }
+
+
+
 @router.post("/l4-review/approve")
 def approve_l4_bl_audit(
     candidate_id: int,
@@ -2848,6 +2927,50 @@ def approve_l4_bl_audit(
             "cpass_status": "APPROVED",
             "audit": audit,
         }
+
+    # Document Checklist Verification for L4 Business Leader
+    doc_res = (
+        supabase.table("candidate_documents")
+        .select("id,document_type,reporting_month,reporting_year,is_consolidated,coverage_start_month,coverage_start_year,coverage_end_month,coverage_end_year,covered_months,upload_status")
+        .eq("candidate_id", candidate_id)
+        .neq("upload_status", "FAILED")
+        .execute()
+    )
+    persisted_docs = doc_res.data if (doc_res and isinstance(doc_res.data, list)) else []
+    success_docs = [d for d in persisted_docs if d.get("upload_status") == "SUCCESS"]
+
+    if success_docs:
+        al_doc = next((d for d in success_docs if d.get("document_type") == "APPOINTMENT_LETTER"), None)
+        slips = [d for d in success_docs if d.get("document_type") == "SALARY_SLIP"]
+        banks = [d for d in success_docs if d.get("document_type") == "BANK_STATEMENT"]
+
+        doc_audit = audit.get("document_audit") or {}
+        l4_reviews = doc_audit.get("l4_document_reviews") or {}
+
+        unreviewed = []
+        if al_doc and not l4_reviews.get(str(al_doc["id"]), {}).get("reviewed"):
+            unreviewed.append("Appointment / Offer Letter")
+
+        for i, s in enumerate(slips[:3]):
+            if not l4_reviews.get(str(s["id"]), {}).get("reviewed"):
+                unreviewed.append(f"Salary Slip (Month {s.get('reporting_month') or (i + 1)})")
+
+        for i, b in enumerate(banks):
+            if not l4_reviews.get(str(b["id"]), {}).get("reviewed"):
+                if b.get("is_consolidated"):
+                    st_m = b.get("coverage_start_month")
+                    st_y = b.get("coverage_start_year")
+                    end_m = b.get("coverage_end_month")
+                    end_y = b.get("coverage_end_year")
+                    unreviewed.append(f"Consolidated Bank Statement ({st_m}/{st_y} – {end_m}/{end_y})")
+                else:
+                    unreviewed.append(f"Bank Statement (Month {b.get('reporting_month') or (i + 1)})")
+
+        if unreviewed:
+            raise HTTPException(
+                400,
+                f"Approval blocked: The following mandatory documents must be explicitly checked and reviewed by Business Leader before approval: {', '.join(unreviewed)}.",
+            )
 
     now_iso = datetime.now(timezone.utc).isoformat()
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")

@@ -397,3 +397,178 @@ def test_l1_submission_permits_unsupported_state_when_ctc_meets_course_minimum()
         assert res["audit"]["audit_status"] == "SUBMITTED"
         assert saved_update["employer_details"][0]["work_state_detection_status"] == "UNSUPPORTED_STATE"
         assert saved_update["employer_details"][0]["minimum_wages"] is None
+
+
+# =============================================================================
+# 4. State-Specific Minimum Wage Exemption Tests (Tamil Nadu & Puducherry)
+# =============================================================================
+
+def _make_submit_mock_db(candidate_data, statutory_wage=14500.0):
+    saved_update = {}
+
+    def table_mock(tbl):
+        m = MagicMock()
+        if tbl in ("ddugky_candidates", "candidates"):
+            m.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(data=[candidate_data])
+        elif tbl == "user_centres":
+            m.select.return_value.eq.return_value.execute.return_value = MagicMock(data=[{"tc_id": candidate_data["tc_id"]}])
+        elif tbl == "placement_audits":
+            m.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
+                data=[{"id": "audit-uuid-ex", "candidate_id": candidate_data["candidate_id"], "audit_status": "DRAFT", "signoff_details": {}}]
+            )
+            def mock_up(p):
+                saved_update.update(p)
+                up_mock = MagicMock()
+                up_mock.eq.return_value.execute.return_value = MagicMock(data=[{"id": "audit-uuid-ex", **p}])
+                return up_mock
+            m.update.side_effect = mock_up
+        elif tbl == "candidate_holds":
+            m.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(data=[])
+        elif tbl == "min_wages":
+            m.select.return_value.eq.return_value.eq.return_value.lte.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(
+                data=[{"state": candidate_data["state_name"].upper(), "minimum_wage": statutory_wage, "month": 1, "year": 2024, "effective_date": "2024-01-01", "skill_category": "SEMI-SKILLED"}]
+            )
+        elif tbl == "candidate_documents":
+            m.select.return_value.eq.return_value.neq.return_value.execute.return_value = MagicMock(
+                data=[
+                    {"document_type": "APPOINTMENT_LETTER", "employer_id": "emp_1", "upload_status": "SUCCESS"},
+                    {"document_type": "SALARY_SLIP", "employer_id": "emp_1", "reporting_month": 10, "reporting_year": 2026, "upload_status": "SUCCESS"},
+                    {"document_type": "SALARY_SLIP", "employer_id": "emp_1", "reporting_month": 11, "reporting_year": 2026, "upload_status": "SUCCESS"},
+                    {"document_type": "SALARY_SLIP", "employer_id": "emp_1", "reporting_month": 12, "reporting_year": 2026, "upload_status": "SUCCESS"},
+                    {"document_type": "BANK_STATEMENT", "employer_id": "emp_1", "is_consolidated": True, "coverage_start_month": 10, "coverage_start_year": 2026, "coverage_end_month": 12, "coverage_end_year": 2026, "covered_months": [{"month": 10, "year": 2026}, {"month": 11, "year": 2026}, {"month": 12, "year": 2026}], "upload_status": "SUCCESS"},
+                ]
+            )
+        return m
+
+    mock_db = MagicMock()
+    mock_db.table.side_effect = table_mock
+    return mock_db, saved_update
+
+
+def test_exempt_state_variations():
+    from app.services.course_duration import is_minimum_wage_exempt_state
+    for val in ("TAMIL NADU", "Tamil Nadu", "TN", "PUDUCHERRY", "Pondicherry", "PUDUCHERRY UT"):
+        assert is_minimum_wage_exempt_state(val) is True
+    for val in ("ANDHRA PRADESH", "Karnataka", "PUNJAB", "KERALA", None, ""):
+        assert is_minimum_wage_exempt_state(val) is False
+
+
+def test_tamil_nadu_below_statutory_wage_allowed_on_submit():
+    tn_user = CurrentUser(id="u-tn", email="l1.tn@synchroserve.com", role="L1_COORDINATOR", full_name="TN Coord", assigned_state="TAMIL NADU")
+    candidate = {
+        "candidate_id": 88010,
+        "candidate_first_name": "Karthik",
+        "candidate_last_name": "R",
+        "state_name": "Tamil Nadu",
+        "tc_id": 601,
+        "appointed": True,
+        "batch_start_date": "2024-01-01",
+        "batch_end_date": "2024-06-30",  # 6 Months -> ₹8,000 course min
+    }
+    mock_db, saved_update = _make_submit_mock_db(candidate, statutory_wage=14500.0)
+    req = SubmitAuditRequest(
+        candidate_snapshot={},
+        employer_details=[EmployerEntry(id="emp_1", employer_name="Chennai Auto", place_of_work="Tamil Nadu", appointment_date="2026-02-01", monthly_ctc=9000.0)],
+        salary_details=[
+            SalaryEntry(employer_id="emp_1", month=10, year=2026, gross_salary=9000),
+            SalaryEntry(employer_id="emp_1", month=11, year=2026, gross_salary=9000),
+            SalaryEntry(employer_id="emp_1", month=12, year=2026, gross_salary=9000),
+        ],
+    )
+    with patch("app.routers.audits.supabase", mock_db), patch("app.services.min_wages.supabase", mock_db):
+        res = submit_audit(candidate_id=88010, payload=req, user=tn_user)
+        assert res["audit"]["audit_status"] == "SUBMITTED"
+
+
+def test_puducherry_below_statutory_wage_allowed_on_submit():
+    py_user = CurrentUser(id="u-py", email="l1.py@synchroserve.com", role="L1_COORDINATOR", full_name="PY Coord", assigned_state="PUDUCHERRY")
+    candidate = {
+        "candidate_id": 88011,
+        "candidate_first_name": "Anand",
+        "candidate_last_name": "S",
+        "state_name": "Pondicherry",
+        "tc_id": 602,
+        "appointed": True,
+        "batch_start_date": "2024-01-01",
+        "batch_end_date": "2024-03-31",  # 3 Months -> ₹6,000 course min
+    }
+    mock_db, saved_update = _make_submit_mock_db(candidate, statutory_wage=13800.0)
+    req = SubmitAuditRequest(
+        candidate_snapshot={},
+        employer_details=[EmployerEntry(id="emp_1", employer_name="Pondy Works", place_of_work="Puducherry", appointment_date="2026-02-01", monthly_ctc=7500.0)],
+        salary_details=[
+            SalaryEntry(employer_id="emp_1", month=10, year=2026, gross_salary=7500),
+            SalaryEntry(employer_id="emp_1", month=11, year=2026, gross_salary=7500),
+            SalaryEntry(employer_id="emp_1", month=12, year=2026, gross_salary=7500),
+        ],
+    )
+    with patch("app.routers.audits.supabase", mock_db), patch("app.services.min_wages.supabase", mock_db):
+        res = submit_audit(candidate_id=88011, payload=req, user=py_user)
+        assert res["audit"]["audit_status"] == "SUBMITTED"
+
+
+def test_tamil_nadu_and_puducherry_course_duration_min_still_blocked():
+    for state_label, cid, c_user in [
+        ("TN", 88012, CurrentUser(id="u-tn", email="l1.tn@synchroserve.com", role="L1_COORDINATOR", full_name="TN Coord", assigned_state="TAMIL NADU")),
+        ("PUDUCHERRY UT", 88013, CurrentUser(id="u-py", email="l1.py@synchroserve.com", role="L1_COORDINATOR", full_name="PY Coord", assigned_state="PUDUCHERRY")),
+    ]:
+        candidate = {
+            "candidate_id": cid,
+            "candidate_first_name": "Test",
+            "candidate_last_name": "User",
+            "state_name": state_label,
+            "tc_id": 603,
+            "appointed": True,
+            "batch_start_date": "2024-01-01",
+            "batch_end_date": "2024-06-30",  # 6 Months -> ₹8,000 course min
+        }
+        mock_db, _ = _make_submit_mock_db(candidate, statutory_wage=14500.0)
+        req = SubmitAuditRequest(
+            candidate_snapshot={},
+            employer_details=[EmployerEntry(id="emp_1", employer_name="Test Corp", place_of_work="Tamil Nadu", appointment_date="2026-02-01", monthly_ctc=7000.0)],
+            salary_details=[
+                SalaryEntry(employer_id="emp_1", month=10, year=2026, gross_salary=7000),
+                SalaryEntry(employer_id="emp_1", month=11, year=2026, gross_salary=7000),
+                SalaryEntry(employer_id="emp_1", month=12, year=2026, gross_salary=7000),
+            ],
+        )
+        with patch("app.routers.audits.supabase", mock_db), patch("app.services.min_wages.supabase", mock_db):
+            with pytest.raises(HTTPException) as exc_info:
+                submit_audit(candidate_id=cid, payload=req, user=c_user)
+            assert exc_info.value.status_code == 400
+            assert "Applicable Minimum CTC: ₹8,000" in exc_info.value.detail
+
+
+def test_andhra_pradesh_and_karnataka_below_statutory_wage_still_blocked():
+    for state_label, cid, c_user, work_place in [
+        ("Andhra Pradesh", 88014, CurrentUser(id="u-ap", email="l1.ap@synchroserve.com", role="L1_COORDINATOR", full_name="AP Coord", assigned_state="ANDHRA PRADESH"), "Andhra Pradesh"),
+        ("Karnataka", 88015, CurrentUser(id="u-ka", email="l1.ka@synchroserve.com", role="L1_COORDINATOR", full_name="KA Coord", assigned_state=None, assigned_states=[]), "Andhra Pradesh"),
+    ]:
+        # Use ADMIN for Karnataka candidate since Karnataka has no state-scoped L1 alias
+        if state_label == "Karnataka":
+            c_user = CurrentUser(id="u-adm", email="admin@synchroserve.com", role="ADMIN", full_name="Admin")
+        candidate = {
+            "candidate_id": cid,
+            "candidate_first_name": "Test",
+            "candidate_last_name": "User",
+            "state_name": state_label,
+            "tc_id": 604,
+            "appointed": True,
+            "batch_start_date": "2024-01-01",
+            "batch_end_date": "2024-06-30",  # 6 Months -> ₹8,000 course min
+        }
+        mock_db, _ = _make_submit_mock_db(candidate, statutory_wage=14250.0)
+        req = SubmitAuditRequest(
+            candidate_snapshot={},
+            employer_details=[EmployerEntry(id="emp_1", employer_name="Vizag Corp", place_of_work=work_place, appointment_date="2026-02-01", monthly_ctc=10000.0)],
+            salary_details=[
+                SalaryEntry(employer_id="emp_1", month=10, year=2026, gross_salary=10000),
+                SalaryEntry(employer_id="emp_1", month=11, year=2026, gross_salary=10000),
+                SalaryEntry(employer_id="emp_1", month=12, year=2026, gross_salary=10000),
+            ],
+        )
+        with patch("app.routers.audits.supabase", mock_db), patch("app.services.min_wages.supabase", mock_db):
+            with pytest.raises(HTTPException) as exc_info:
+                submit_audit(candidate_id=cid, payload=req, user=c_user)
+            assert exc_info.value.status_code == 400
+            assert "Applicable Minimum CTC: ₹14,250" in exc_info.value.detail

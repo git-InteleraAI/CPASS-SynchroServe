@@ -73,6 +73,35 @@ export const SUPPORTED_13_STATES = new Set([
   'WEST BENGAL',
 ])
 
+export const MINIMUM_WAGE_EXEMPT_STATES = new Set(['TAMIL NADU', 'PUDUCHERRY'])
+
+const EXEMPT_STATE_ALIASES = {
+  tn: 'TAMIL NADU',
+  tamilnadu: 'TAMIL NADU',
+  py: 'PUDUCHERRY',
+  pondy: 'PUDUCHERRY',
+  puducherry: 'PUDUCHERRY',
+  pondicherry: 'PUDUCHERRY',
+  puducherryut: 'PUDUCHERRY',
+  pondicherryut: 'PUDUCHERRY',
+  unionterritoryofpuducherry: 'PUDUCHERRY',
+}
+
+export function resolveExemptMinimumWageState(stateVal) {
+  if (!stateVal) return null
+  const clean = String(stateVal)
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '')
+  if (!clean) return null
+  return EXEMPT_STATE_ALIASES[clean] || null
+}
+
+export function isMinimumWageExemptState(stateVal) {
+  const canon = resolveExemptMinimumWageState(stateVal)
+  return canon ? MINIMUM_WAGE_EXEMPT_STATES.has(canon) : false
+}
+
 export function parseDateSafe(val) {
   if (!val) return null
   const s = String(val).trim()
@@ -270,9 +299,13 @@ export function calculateApplicableMinimumCTC(courseMinCTC, stateMinWage) {
   }
 }
 
-export function validateEmployerMonthlyCTC(monthlyCTC, courseDurationInfo, stateMinWage, employerName = '') {
+export function validateEmployerMonthlyCTC(monthlyCTC, courseDurationInfo, stateMinWage, employerName = '', options = {}) {
+  const candidateState = typeof options === 'string' ? options : options?.candidateState
+  const isExempt = isMinimumWageExemptState(candidateState)
+  const effectiveStateMinWage = isExempt ? null : stateMinWage
+
   const courseMin = courseDurationInfo?.minimum_ctc
-  const calc = calculateApplicableMinimumCTC(courseMin, stateMinWage)
+  const calc = calculateApplicableMinimumCTC(courseMin, effectiveStateMinWage)
   const applicableMin = calc.applicable_minimum_ctc ?? calc.applicableMinimumCTC
 
   let enteredNum = null
@@ -290,7 +323,8 @@ export function validateEmployerMonthlyCTC(monthlyCTC, courseDurationInfo, state
       applicableMinimumCTC: null,
       applicable_min_ctc: null,
       courseDurationInfo,
-      stateMinWage,
+      stateMinWage: effectiveStateMinWage,
+      isMinimumWageExempt: isExempt,
       userMessage: null,
       message: null,
     }
@@ -300,7 +334,11 @@ export function validateEmployerMonthlyCTC(monthlyCTC, courseDurationInfo, state
   if (enteredNum == null || enteredNum < applicableMin) {
     const courseLabel = courseDurationInfo?.label || 'Not Available'
     const courseMinStr = courseMin ? `₹${Math.round(courseMin).toLocaleString('en-IN')}` : 'Not Available'
-    const stateWageStr = stateMinWage ? `₹${Math.round(stateMinWage).toLocaleString('en-IN')}` : 'Unavailable'
+    const stateWageStr = isExempt
+      ? 'Exempt'
+      : effectiveStateMinWage
+      ? `₹${Math.round(effectiveStateMinWage).toLocaleString('en-IN')}`
+      : 'Unavailable'
     const appMinStr = `₹${Math.round(applicableMin).toLocaleString('en-IN')}`
     const enteredStr = enteredNum != null ? `₹${Math.round(enteredNum).toLocaleString('en-IN')}` : '₹0 (Not Provided)'
     const empPrefix = employerName ? ` for employer '${employerName}'` : ''
@@ -320,7 +358,8 @@ export function validateEmployerMonthlyCTC(monthlyCTC, courseDurationInfo, state
       applicableMinimumCTC: applicableMin,
       applicable_min_ctc: applicableMin,
       courseDurationInfo,
-      stateMinWage,
+      stateMinWage: effectiveStateMinWage,
+      isMinimumWageExempt: isExempt,
       userMessage: message,
       message: message,
       title: 'Minimum CTC Requirement Not Met',
@@ -334,7 +373,8 @@ export function validateEmployerMonthlyCTC(monthlyCTC, courseDurationInfo, state
     applicableMinimumCTC: applicableMin,
     applicable_min_ctc: applicableMin,
     courseDurationInfo,
-    stateMinWage,
+    stateMinWage: effectiveStateMinWage,
+    isMinimumWageExempt: isExempt,
     userMessage: null,
     message: null,
   }

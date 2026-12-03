@@ -119,6 +119,8 @@ def mock_l2_reviewed_audit(base_audit):
     aud = dict(base_audit)
     doc_aud = dict(aud.get("document_audit") or {})
     doc_aud["l2_document_reviews"] = {str(d["id"]): {"reviewed": True} for d in mock_docs()}
+    doc_aud["l3_document_reviews"] = {str(d["id"]): {"reviewed": True} for d in mock_docs()}
+    doc_aud["l4_document_reviews"] = {str(d["id"]): {"reviewed": True} for d in mock_docs()}
     aud["document_audit"] = doc_aud
     return aud
 
@@ -135,6 +137,13 @@ def setup_supabase_mock(audit_data):
             m.select.return_value.eq.return_value.neq.return_value.execute.return_value = MagicMock(data=mock_docs())
         elif tbl == "candidate_holds":
             m.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(data=[])
+        elif tbl == "min_wages":
+            m.select.return_value.eq.return_value.eq.return_value.lte.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(data=[
+                {"state": "ODISHA", "minimum_wage": 12000.0, "month": 1, "year": 2024, "effective_date": "2024-01-01", "skill_category": "SEMI-SKILLED"}
+            ])
+            m.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value = MagicMock(data=[
+                {"state": "ODISHA", "minimum_wage": 12000.0, "month": 1, "year": 2024, "effective_date": "2024-01-01", "skill_category": "SEMI-SKILLED"}
+            ])
         elif tbl == "placement_audits":
             def select_side_effect(*args, **kwargs):
                 sel_chain = MagicMock()
@@ -190,9 +199,9 @@ def test_scenario_1_l2_return_to_l1_and_resubmit():
             "review_stages": {"ch": {"status": "Pending"}, "cops": {"status": "Pending"}, "bl": {"status": "Pending"}, "ceo": {"status": "Pending"}},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L2_USER
         # Step 1: L2 returns to L1
         ret_res = client.post("/candidates/10482/audit/l2-review/return-to-l1", json={"return_reason": "Missing salary slip 3"})
@@ -256,9 +265,9 @@ def test_scenario_2_l3_return_to_l1_and_full_resubmission_cycle():
             "l2_approval": {"approved": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L3_USER
         # Step 1: L3 returns to L1
         ret_res = client.post("/candidates/10482/audit/l3-review/return", json={"destination": "L1", "return_reason": "Incomplete bank statement"})
@@ -317,9 +326,9 @@ def test_scenario_3_l3_return_to_l2_and_rereview():
             "l2_approval": {"approved": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L3_USER
         # Step 1: L3 returns to L2
         ret_res = client.post("/candidates/10482/audit/l3-review/return", json={"destination": "L2", "return_reason": "Salary credit amount discrepancy"})
@@ -367,9 +376,9 @@ def test_scenario_4_l4_return_to_l1_and_progression():
             "cops_team": {"confirmed": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L4_USER
         ret_res = client.post("/candidates/10482/audit/l4-review/return", json={"destination": "L1", "return_reason": "Missing employer appointment letter"})
         assert ret_res.status_code == 200
@@ -421,9 +430,9 @@ def test_scenario_5_l4_return_to_l2_and_progression():
             "cops_team": {"confirmed": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L4_USER
         ret_res = client.post("/candidates/10482/audit/l4-review/return", json={"destination": "L2", "return_reason": "Salary slips unclear"})
         assert ret_res.status_code == 200
@@ -467,9 +476,9 @@ def test_scenario_6_l4_return_to_l3_and_reapproval():
             "cops_team": {"confirmed": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L4_USER
         ret_res = client.post("/candidates/10482/audit/l4-review/return", json={"destination": "L3", "return_reason": "Bank statement verification query"})
         assert ret_res.status_code == 200
@@ -509,9 +518,9 @@ def test_scenario_7_l5_return_to_l1_full_lifecycle():
             "business_leader": {"confirmed": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L5_USER
         ret_res = client.post("/candidates/10482/audit/l5-review/return", json={"destination": "L1", "return_reason": "Appointment letter illegible"})
         assert ret_res.status_code == 200
@@ -564,9 +573,9 @@ def test_scenario_8_l5_return_to_l2():
             "business_leader": {"confirmed": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L5_USER
         ret_res = client.post("/candidates/10482/audit/l5-review/return", json={"destination": "L2", "return_reason": "Audit checklist notes incomplete"})
         assert ret_res.status_code == 200
@@ -611,9 +620,9 @@ def test_scenario_9_l5_return_to_l3():
             "business_leader": {"confirmed": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L5_USER
         ret_res = client.post("/candidates/10482/audit/l5-review/return", json={"destination": "L3", "return_reason": "Bank statement re-audit required"})
         assert ret_res.status_code == 200
@@ -654,9 +663,9 @@ def test_scenario_10_l5_return_to_l4():
             "business_leader": {"confirmed": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         app.dependency_overrides[get_current_user] = lambda: L5_USER
         ret_res = client.post("/candidates/10482/audit/l5-review/return", json={"destination": "L4", "return_reason": "Executive question on compensation band"})
         assert ret_res.status_code == 200
@@ -697,9 +706,9 @@ def test_scenario_11_multi_cycle_return_history_preservation():
             "business_leader": {"confirmed": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         # 1. L5 returns to L4
         app.dependency_overrides[get_current_user] = lambda: L5_USER
         client.post("/candidates/10482/audit/l5-review/return", json={"destination": "L4", "return_reason": "Cycle 1: L5 to L4"})
@@ -749,9 +758,9 @@ def test_scenario_12_destination_and_reason_validation():
             "business_leader": {"confirmed": True},
         },
     }
-    mock_sb, store = setup_supabase_mock(initial_audit)
+    mock_sb, store = setup_supabase_mock(mock_l2_reviewed_audit(initial_audit))
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         # 1. L3 cannot return to L3 or L4
         app.dependency_overrides[get_current_user] = lambda: L3_USER
         assert client.post("/candidates/10482/audit/l3-review/return", json={"destination": "L3", "return_reason": "Invalid self return"}).status_code == 422
@@ -793,7 +802,7 @@ def test_scenario_13_terminal_approval_cannot_be_returned():
     }
     mock_sb, store = setup_supabase_mock(final_approved_audit)
 
-    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb):
+    with patch("app.routers.audits.supabase", mock_sb), patch("app.routers.auth.supabase", mock_sb), patch("app.services.min_wages.supabase", mock_sb):
         # L2 return rejected
         app.dependency_overrides[get_current_user] = lambda: L2_USER
         assert client.post("/candidates/10482/audit/l2-review/return-to-l1", json={"return_reason": "Too late"}).status_code == 400

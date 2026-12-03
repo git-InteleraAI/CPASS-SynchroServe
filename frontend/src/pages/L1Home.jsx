@@ -2371,13 +2371,15 @@ export default function L1Home() {
     }
 
     // Course Duration & Higher-of-Two Minimum Wage Validation
+    const candidateStateForWage = candDetail?.state_name || sel.state || ''
     const ctcFailures = []
     for (const emp of validEmployers) {
       const ctcVal = validateEmployerMonthlyCTC(
         emp.monthly_ctc,
         courseDurationInfo,
         emp.minimum_wages,
-        emp.employer_name
+        emp.employer_name,
+        { candidateState: candidateStateForWage }
       )
       if (!ctcVal.isValid) {
         ctcFailures.push({ emp, ctcVal })
@@ -2397,7 +2399,9 @@ export default function L1Home() {
         employerName: firstFailure.emp.employer_name || 'Employer',
         courseDuration: courseDurationInfo?.label,
         courseMinCtc: courseDurationInfo?.minimum_ctc,
-        stateMinWage: firstFailure.emp.minimum_wages,
+        stateMinWage: firstFailure.ctcVal.stateMinWage,
+        isMinimumWageExempt: firstFailure.ctcVal.isMinimumWageExempt,
+        candidateState: candidateStateForWage,
         workState: firstFailure.emp.work_state || firstFailure.emp.place_of_work,
         applicableMinCtc: firstFailure.ctcVal.applicableMinimumCTC,
         enteredCtc: firstFailure.emp.monthly_ctc,
@@ -2424,13 +2428,15 @@ export default function L1Home() {
     setError('')
     try {
       // Final submission validation: Monthly CTC vs. Applicable Minimum
+      const candidateStateForWage = candDetail?.state_name || sel.state || ''
       const ctcFailures = []
       for (const emp of employerList.filter((e) => e.employer_name && e.employer_name.trim())) {
         const ctcVal = validateEmployerMonthlyCTC(
           emp.monthly_ctc,
           courseDurationInfo,
           emp.minimum_wages,
-          emp.employer_name
+          emp.employer_name,
+          { candidateState: candidateStateForWage }
         )
         if (!ctcVal.isValid) {
           ctcFailures.push({ emp, ctcVal })
@@ -2452,7 +2458,9 @@ export default function L1Home() {
           employerName: firstFailure.emp.employer_name || 'Employer',
           courseDuration: courseDurationInfo?.label,
           courseMinCtc: courseDurationInfo?.minimum_ctc,
-          stateMinWage: firstFailure.emp.minimum_wages,
+          stateMinWage: firstFailure.ctcVal.stateMinWage,
+          isMinimumWageExempt: firstFailure.ctcVal.isMinimumWageExempt,
+          candidateState: candidateStateForWage,
           workState: firstFailure.emp.work_state || firstFailure.emp.place_of_work,
           applicableMinCtc: firstFailure.ctcVal.applicableMinimumCTC,
           enteredCtc: firstFailure.emp.monthly_ctc,
@@ -4740,7 +4748,8 @@ export default function L1Home() {
                                   emp.monthly_ctc,
                                   courseDurationInfo,
                                   emp.minimum_wages,
-                                  emp.employer_name
+                                  emp.employer_name,
+                                  { candidateState: candDetail?.state_name || sel.state || '' }
                                 )
                                 const applicableMin = ctcVal.applicableMinimumCTC
                                 if (applicableMin == null) return null
@@ -7027,7 +7036,9 @@ export default function L1Home() {
                 <div>
                   <span style={{ color: '#6B7280', fontSize: '11px', display: 'block' }}>State Minimum Wage</span>
                   <strong>
-                    {ctcValidationModal.stateMinWage != null
+                    {ctcValidationModal.isMinimumWageExempt
+                      ? `Exempt (${ctcValidationModal.candidateState || 'State'})`
+                      : ctcValidationModal.stateMinWage != null
                       ? `₹${Number(ctcValidationModal.stateMinWage).toLocaleString('en-IN')} (${ctcValidationModal.workState || 'State'})`
                       : `Unavailable (${ctcValidationModal.workState || 'State'})`}
                   </strong>

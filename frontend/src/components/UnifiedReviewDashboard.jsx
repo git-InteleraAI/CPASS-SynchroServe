@@ -187,7 +187,8 @@ const LEVEL_CONFIGS = {
     dashboardSub: 'Conduct leadership review of endorsed dossiers, enforce business governance, and forward for CEO sanction.',
     stageKey: 'bl_status',
     canEditStatement: false,
-    hasChecklistToggle: false,
+    hasChecklistToggle: true,
+    checklistApiEndpoint: (cid) => `/candidates/${cid}/audit/l4-review/checklist`,
     metrics: [
       {
         key: 'total',
@@ -779,13 +780,13 @@ export default function UnifiedReviewDashboard({ level = 'L2' }) {
       setStatementData(stmtRes)
       setDocuments(docsRes || [])
 
-      // Initialize persistent checklist reviews
+      // Initialize persistent checklist reviews (strictly isolated per review stage)
       const savedReviews =
-        stmtRes.l3_document_reviews ||
-        stmtRes.document_audit?.l3_document_reviews ||
-        stmtRes.l2_document_reviews ||
-        stmtRes.document_audit?.l2_document_reviews ||
-        {}
+        level === 'L4'
+          ? (stmtRes.l4_document_reviews || stmtRes.document_audit?.l4_document_reviews || {})
+          : level === 'L3'
+          ? (stmtRes.l3_document_reviews || stmtRes.document_audit?.l3_document_reviews || {})
+          : (stmtRes.l2_document_reviews || stmtRes.document_audit?.l2_document_reviews || {})
       setDocReviews(savedReviews)
 
       // Initialize edit form data (for L2)
@@ -1378,6 +1379,9 @@ export default function UnifiedReviewDashboard({ level = 'L2' }) {
     if (!isL3Verified) {
       canApprove = false
       approvalBlockReason = 'Awaiting L3 COPS verification & endorsement before BL review.'
+    } else if (!allMandatoryReviewed) {
+      canApprove = false
+      approvalBlockReason = 'Review and mark all mandatory documents on the right before approving.'
     } else {
       canApprove = true
     }
@@ -2073,7 +2077,7 @@ export default function UnifiedReviewDashboard({ level = 'L2' }) {
                       errorMessage={previewError}
                       isReviewed={Boolean(docReviews[String(previewDoc.id)]?.reviewed)}
                       reviewedAt={docReviews[String(previewDoc.id)]?.reviewed_at}
-                      onToggleReview={config.hasChecklistToggle ? (checked) => handleToggleDocReview(previewDoc.id, checked) : undefined}
+                      onToggleReview={config.hasChecklistToggle && !isAlreadyApproved ? (checked) => handleToggleDocReview(previewDoc.id, checked) : undefined}
                       onDownload={() => downloadDocument(sel.cand, previewDoc.id, previewDoc.file_name)}
                       onClose={handleClosePreview}
                     />
@@ -2134,7 +2138,7 @@ export default function UnifiedReviewDashboard({ level = 'L2' }) {
                               <input
                                 type="checkbox"
                                 checked={Boolean(docReviews[String(doc.id)]?.reviewed)}
-                                disabled={!config.hasChecklistToggle}
+                                disabled={!config.hasChecklistToggle || isAlreadyApproved}
                                 onChange={(e) => handleToggleDocReview(doc.id, e.target.checked)}
                               />
                               <span>{docReviews[String(doc.id)]?.reviewed ? '✓ Verified in Audit' : 'Mark Reviewed'}</span>
@@ -2224,7 +2228,7 @@ export default function UnifiedReviewDashboard({ level = 'L2' }) {
                               <input
                                 type="checkbox"
                                 checked={Boolean(docReviews[String(doc.id)]?.reviewed)}
-                                disabled={!config.hasChecklistToggle}
+                                disabled={!config.hasChecklistToggle || isAlreadyApproved}
                                 onChange={(e) => handleToggleDocReview(doc.id, e.target.checked)}
                               />
                               <span>{docReviews[String(doc.id)]?.reviewed ? '✓ Verified in Audit' : 'Mark Reviewed'}</span>
@@ -2299,7 +2303,7 @@ export default function UnifiedReviewDashboard({ level = 'L2' }) {
                             <input
                               type="checkbox"
                               checked={Boolean(docReviews[String(doc.id)]?.reviewed)}
-                              disabled={!config.hasChecklistToggle}
+                              disabled={!config.hasChecklistToggle || isAlreadyApproved}
                               onChange={(e) => handleToggleDocReview(doc.id, e.target.checked)}
                             />
                             <span>{docReviews[String(doc.id)]?.reviewed ? '✓ Verified in Audit' : 'Mark Reviewed'}</span>
@@ -2371,7 +2375,7 @@ export default function UnifiedReviewDashboard({ level = 'L2' }) {
                                 <input
                                   type="checkbox"
                                   checked={Boolean(docReviews[String(doc.id)]?.reviewed)}
-                                  disabled={!config.hasChecklistToggle}
+                                  disabled={!config.hasChecklistToggle || isAlreadyApproved}
                                   onChange={(e) => handleToggleDocReview(doc.id, e.target.checked)}
                                 />
                                 <span>{docReviews[String(doc.id)]?.reviewed ? '✓ Verified in Audit' : 'Mark Reviewed'}</span>

@@ -11,7 +11,18 @@ import logging
 from datetime import date, datetime
 from typing import Any
 
+from ..auth import resolve_state
+
 logger = logging.getLogger("cpass.course_duration")
+
+# States exempt from statutory minimum wage vs Monthly CTC comparison
+MINIMUM_WAGE_EXEMPT_STATES: frozenset[str] = frozenset({"TAMIL NADU", "PUDUCHERRY"})
+
+
+def is_minimum_wage_exempt_state(state_val: Any) -> bool:
+    """Return True if state_val resolves to a state exempt from statutory minimum wage comparison."""
+    canon = resolve_state(state_val)
+    return canon in MINIMUM_WAGE_EXEMPT_STATES if canon else False
 
 # Standard course duration mapping: months -> minimum monthly CTC (in INR)
 STANDARD_COURSE_DURATIONS: dict[int, float] = {
@@ -225,14 +236,19 @@ def validate_employer_monthly_ctc(
     course_duration_info: dict[str, Any],
     state_min_wage: float | None,
     employer_name: str = "",
+    candidate_state: str | None = None,
 ) -> dict[str, Any]:
     """Validate employer monthly CTC against the governing applicable minimum.
     
+    If candidate_state is exempt from statutory minimum wage comparison (e.g. Tamil Nadu, Puducherry),
+    only the course-duration minimum CTC is enforced.
     If monthly_ctc is below the applicable minimum, returns is_valid=False with
     a user-friendly formatted message suitable for display in UI popups or API errors.
     """
+    is_exempt = is_minimum_wage_exempt_state(candidate_state)
+    effective_state_wage = None if is_exempt else state_min_wage
     course_min = course_duration_info.get("minimum_ctc")
-    calc = calculate_applicable_minimum_ctc(course_min, state_min_wage)
+    calc = calculate_applicable_minimum_ctc(course_min, effective_state_wage)
     applicable_min = calc["applicable_minimum_ctc"]
 
     # Parse entered CTC
@@ -250,7 +266,8 @@ def validate_employer_monthly_ctc(
             "entered_ctc": entered_num,
             "applicable_minimum_ctc": None,
             "course_duration_info": course_duration_info,
-            "state_minimum_wage": state_min_wage,
+            "state_minimum_wage": effective_state_wage,
+            "is_minimum_wage_exempt": is_exempt,
             "user_message": None,
         }
 
@@ -258,7 +275,7 @@ def validate_employer_monthly_ctc(
     if entered_num is None or entered_num < applicable_min:
         course_label = course_duration_info.get("label") or "Not Available"
         course_min_str = f"₹{int(course_min):,}" if course_min else "Not Available"
-        state_wage_str = f"₹{int(state_min_wage):,}" if state_min_wage else "Unavailable"
+        state_wage_str = "Exempt" if is_exempt else (f"₹{int(effective_state_wage):,}" if effective_state_wage else "Unavailable")
         app_min_str = f"₹{int(applicable_min):,}"
         entered_str = f"₹{int(entered_num):,}" if entered_num is not None else "₹0 (Not Provided)"
         emp_prefix = f" for employer '{employer_name}'" if employer_name else ""
@@ -278,7 +295,8 @@ def validate_employer_monthly_ctc(
             "entered_ctc": entered_num,
             "applicable_minimum_ctc": applicable_min,
             "course_duration_info": course_duration_info,
-            "state_minimum_wage": state_min_wage,
+            "state_minimum_wage": effective_state_wage,
+            "is_minimum_wage_exempt": is_exempt,
             "user_message": message,
             "title": "Minimum CTC Requirement Not Met",
         }
@@ -288,6 +306,7 @@ def validate_employer_monthly_ctc(
         "entered_ctc": entered_num,
         "applicable_minimum_ctc": applicable_min,
         "course_duration_info": course_duration_info,
-        "state_minimum_wage": state_min_wage,
+        "state_minimum_wage": effective_state_wage,
+        "is_minimum_wage_exempt": is_exempt,
         "user_message": None,
     }

@@ -8,6 +8,8 @@ import {
   INDIAN_UTS_8,
   ALL_36_INDIAN_STATES_AND_UTS,
   SUPPORTED_13_STATES,
+  isMinimumWageExemptState,
+  resolveExemptMinimumWageState,
 } from './courseDurationHelper.js'
 
 function runTests() {
@@ -400,6 +402,78 @@ function runTests() {
       'The monthly CTC for Company A, Company B (+3 more) is below the required minimum. Please update the CTC before submitting the Candidate Dossier.'
     )
     console.log('✓ Test Case J: 5 employers (first 2 + "+ 3 more") passed')
+  }
+
+  // ---------------------------------------------------------------------------
+  // Category 6: Tamil Nadu & Puducherry Minimum Wage Exemption Tests
+  // ---------------------------------------------------------------------------
+
+  // Test Case K: State-name variations for Tamil Nadu and Puducherry
+  {
+    for (const tnVar of ['TAMIL NADU', 'Tamil Nadu', 'TN', 'tn', 'tamil_nadu', 'TamilNadu']) {
+      assert.strictEqual(isMinimumWageExemptState(tnVar), true, `Expected ${tnVar} to be exempt`)
+      assert.strictEqual(resolveExemptMinimumWageState(tnVar), 'TAMIL NADU')
+    }
+    for (const pyVar of ['PUDUCHERRY', 'Pondicherry', 'PUDUCHERRY UT', 'puducherry', 'PY', 'pondy']) {
+      assert.strictEqual(isMinimumWageExemptState(pyVar), true, `Expected ${pyVar} to be exempt`)
+      assert.strictEqual(resolveExemptMinimumWageState(pyVar), 'PUDUCHERRY')
+    }
+    for (const nonExempt of ['Andhra Pradesh', 'ANDHRA PRADESH', 'Karnataka', 'KARNATAKA', 'Punjab', 'Kerala', '']) {
+      assert.strictEqual(isMinimumWageExemptState(nonExempt), false, `Expected ${nonExempt} NOT to be exempt`)
+    }
+    console.log('✓ Test Case K: State-name variations for Tamil Nadu & Puducherry passed')
+  }
+
+  // Test Case L: Tamil Nadu candidate with CTC below statutory minimum wage -> allowed if >= course min
+  {
+    const courseInfo = { months: 6, label: '6 Months', minimum_ctc: 8000 }
+    // Statutory minimum wage is ₹14,000, entered CTC is ₹9,500 (>= course min ₹8,000, < statutory ₹14,000)
+    const res = validateEmployerMonthlyCTC(9500, courseInfo, 14000, 'Chennai Motors', { candidateState: 'Tamil Nadu' })
+    assert.strictEqual(res.isValid, true)
+    assert.strictEqual(res.isMinimumWageExempt, true)
+    assert.strictEqual(res.applicableMinimumCTC, 8000)
+    assert.strictEqual(res.stateMinWage, null)
+    console.log('✓ Test Case L: Tamil Nadu candidate below statutory wage (>= course min) allowed passed')
+  }
+
+  // Test Case M: Puducherry candidate with CTC below statutory minimum wage -> allowed if >= course min
+  {
+    const courseInfo = { months: 3, label: '3 Months', minimum_ctc: 6000 }
+    const res = validateEmployerMonthlyCTC(7000, courseInfo, 13500, 'Pondy Tech', { candidateState: 'PUDUCHERRY UT' })
+    assert.strictEqual(res.isValid, true)
+    assert.strictEqual(res.isMinimumWageExempt, true)
+    assert.strictEqual(res.applicableMinimumCTC, 6000)
+    console.log('✓ Test Case M: Puducherry candidate below statutory wage (>= course min) allowed passed')
+  }
+
+  // Test Case N: Tamil Nadu & Puducherry candidates violating course-duration minimum CTC -> still blocked
+  {
+    const courseInfo = { months: 6, label: '6 Months', minimum_ctc: 8000 }
+    const tnFail = validateEmployerMonthlyCTC(7500, courseInfo, 14000, 'Chennai Motors', { candidateState: 'TN' })
+    assert.strictEqual(tnFail.isValid, false)
+    assert.strictEqual(tnFail.applicableMinimumCTC, 8000)
+    assert.ok(tnFail.userMessage.includes('State Minimum Wage: Exempt'))
+
+    const pyFail = validateEmployerMonthlyCTC(5000, courseInfo, 13500, 'Pondy Tech', { candidateState: 'Pondicherry' })
+    assert.strictEqual(pyFail.isValid, false)
+    assert.strictEqual(pyFail.applicableMinimumCTC, 8000)
+    assert.ok(pyFail.userMessage.includes('State Minimum Wage: Exempt'))
+    console.log('✓ Test Case N: Tamil Nadu & Puducherry course-duration minimum CTC still enforced passed')
+  }
+
+  // Test Case O: Non-exempt states (Andhra Pradesh, Karnataka, etc.) remain blocked when below statutory wage
+  {
+    const courseInfo = { months: 6, label: '6 Months', minimum_ctc: 8000 }
+    const apFail = validateEmployerMonthlyCTC(10000, courseInfo, 14250, 'Vizag Logistics', { candidateState: 'Andhra Pradesh' })
+    assert.strictEqual(apFail.isValid, false)
+    assert.strictEqual(apFail.isMinimumWageExempt, false)
+    assert.strictEqual(apFail.applicableMinimumCTC, 14250)
+
+    const kaFail = validateEmployerMonthlyCTC(10000, courseInfo, 14250, 'Bengaluru Corp', { candidateState: 'Karnataka' })
+    assert.strictEqual(kaFail.isValid, false)
+    assert.strictEqual(kaFail.isMinimumWageExempt, false)
+    assert.strictEqual(kaFail.applicableMinimumCTC, 14250)
+    console.log('✓ Test Case O: Andhra Pradesh & Karnataka remain blocked below statutory wage passed')
   }
 
   console.log('All courseDurationHelper tests passed successfully!')

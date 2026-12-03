@@ -81,6 +81,9 @@ STATE_ALIASES: dict[str, str] = {
     "pondy": "PUDUCHERRY",
     "puducherry": "PUDUCHERRY",
     "pondicherry": "PUDUCHERRY",
+    "puducherryut": "PUDUCHERRY",
+    "pondicherryut": "PUDUCHERRY",
+    "unionterritoryofpuducherry": "PUDUCHERRY",
     # West Bengal
     "wb": "WEST BENGAL",
     "westbengal": "WEST BENGAL",
