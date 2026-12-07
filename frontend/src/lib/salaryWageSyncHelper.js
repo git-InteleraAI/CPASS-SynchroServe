@@ -10,9 +10,15 @@
 
 export function isSalaryLinkedToEmployer(salaryRow, empId, employers) {
   if (!salaryRow || !empId) return false
-  if (salaryRow.employer_id === empId) return true
-  // If employer_id is not set on salary row, it associates with the single employer if only 1 exists
-  if (!salaryRow.employer_id && (!employers || employers.length <= 1)) return true
+  if (salaryRow.employer_id != null && salaryRow.employer_id !== '' && String(salaryRow.employer_id) === String(empId)) {
+    return true
+  }
+  // In a single-employer dossier, all salary rows associate with that single employer
+  // (consistent with getLinkedEmployerManualWage and backend single-employer fallback)
+  if (employers && employers.length === 1 && String(employers[0]?.id) === String(empId)) {
+    return true
+  }
+  if (!salaryRow.employer_id && (!employers || employers.length === 0)) return true
   return false
 }
 
@@ -126,5 +132,38 @@ export function determineSalaryRowState(salaryRow, employers, explicitState) {
 
   const isEmpLoading = Boolean(emp.location_loading || emp.employer_wage_loading)
   return { canLookup: false, targetState: null, error: null, isLoading: isEmpLoading }
+}
+
+/**
+ * Resolve the manual minimum wage value from a salary row's linked employer.
+ */
+export function getLinkedEmployerManualWage(salaryRow, employers) {
+  const curEmps = employers || []
+  const empId = salaryRow?.employer_id
+  const emp = curEmps.find((e) => e.id === empId) || (curEmps.length === 1 ? curEmps[0] : null)
+  if (!emp) return ''
+  return emp.minimum_wages ?? ''
+}
+
+/**
+ * Synchronize all salary rows linked to `targetEmpId` with the employer's
+ * manually entered Minimum Wages value (used for exempt states like Tamil Nadu & Puducherry).
+ * Preserves all unrelated salary fields (gross, net, credited, bank, dates, etc.).
+ */
+export function syncSalaryRowsWithEmployerManualWage(salaryRows, targetEmpId, employers, manualWageValue) {
+  if (!Array.isArray(salaryRows)) return []
+  const normalizedVal = manualWageValue ?? ''
+  return salaryRows.map((s) => {
+    if (!isSalaryLinkedToEmployer(s, targetEmpId, employers)) return s
+    return {
+      ...s,
+      minimum_wage: normalizedVal,
+      minimum_wage_state: '',
+      minimum_wage_effective_month: null,
+      minimum_wage_effective_year: null,
+      min_wage_loading: false,
+      min_wage_error: null,
+    }
+  })
 }
 

@@ -30,6 +30,8 @@ import {
   getImmediateInvalidatedSalaryRows,
   syncSalaryRowsOnLocationDetection,
   determineSalaryRowState,
+  getLinkedEmployerManualWage,
+  syncSalaryRowsWithEmployerManualWage,
 } from '../lib/salaryWageSyncHelper'
 import {
   STANDARD_COURSE_DURATIONS,
@@ -1172,34 +1174,41 @@ export default function L1Home() {
           }
 
           if (Array.isArray(a.salary_details) && a.salary_details.length > 0) {
+            const isManualCandidate = isMinimumWageExemptState(detail?.state_name || sel.state || '')
             const firstEmpId = (a.employer_details && a.employer_details[0]?.id) || 'emp_1'
-            const loadedSalaryList = a.salary_details.map((s, idx) => ({
-              id: s.id || `sal_${idx + 1}`,
-              employer_id: s.employer_id || firstEmpId,
-              month: s.month,
-              year: s.year,
-              working_days: s.working_days ?? '',
-              pay_days: s.pay_days ?? '',
-              leave_days: s.leave_days ?? '',
-              credit_date: s.credit_date || '',
-              amount_credited: s.amount_credited ?? '',
-              gross_salary: s.gross_salary ?? '',
-              deductions: s.deductions ?? '',
-              net_salary: s.net_salary ?? '',
-              bank_name: s.bank_name || '',
-              minimum_wage: s.minimum_wage ?? '',
-              minimum_wage_state: s.minimum_wage_state || '',
-              minimum_wage_effective_month: s.minimum_wage_effective_month ?? null,
-              minimum_wage_effective_year: s.minimum_wage_effective_year ?? null,
-              min_wage_loading: false,
-              min_wage_error: null,
-            }))
-            setSalaryDetailList(loadedSalaryList)
-            loadedSalaryList.forEach((s) => {
-              if (s.minimum_wage === '' || s.minimum_wage == null) {
-                fetchMinimumWageForRow(s.id, s.month, s.year, candidateId)
+            const loadedEmpsForSync = Array.isArray(a.employer_details) ? a.employer_details : []
+            const loadedSalaryList = a.salary_details.map((s, idx) => {
+              const mappedRow = {
+                id: s.id || `sal_${idx + 1}`,
+                employer_id: s.employer_id || firstEmpId,
+                month: s.month,
+                year: s.year,
+                working_days: s.working_days ?? '',
+                pay_days: s.pay_days ?? '',
+                leave_days: s.leave_days ?? '',
+                credit_date: s.credit_date || '',
+                amount_credited: s.amount_credited ?? '',
+                gross_salary: s.gross_salary ?? '',
+                deductions: s.deductions ?? '',
+                net_salary: s.net_salary ?? '',
+                bank_name: s.bank_name || '',
+                minimum_wage: isManualCandidate ? getLinkedEmployerManualWage({ employer_id: s.employer_id || firstEmpId }, loadedEmpsForSync) : (s.minimum_wage ?? ''),
+                minimum_wage_state: isManualCandidate ? '' : (s.minimum_wage_state || ''),
+                minimum_wage_effective_month: isManualCandidate ? null : (s.minimum_wage_effective_month ?? null),
+                minimum_wage_effective_year: isManualCandidate ? null : (s.minimum_wage_effective_year ?? null),
+                min_wage_loading: false,
+                min_wage_error: null,
               }
+              return mappedRow
             })
+            setSalaryDetailList(loadedSalaryList)
+            if (!isManualCandidate) {
+              loadedSalaryList.forEach((s) => {
+                if (s.minimum_wage === '' || s.minimum_wage == null) {
+                  fetchMinimumWageForRow(s.id, s.month, s.year, candidateId)
+                }
+              })
+            }
 
             // Requirement 3: Automatically synchronize loaded salary periods into salaryRows and bankRows
             setSalaryRows((prev) =>
@@ -1237,9 +1246,22 @@ export default function L1Home() {
               })
             )
           } else {
-            const defaultList = createDefaultSalaryList(currentYear)
+            const isManualCandidate = isMinimumWageExemptState(detail?.state_name || sel.state || '')
+            const loadedEmpsForSync = Array.isArray(a.employer_details) ? a.employer_details : []
+            const rawDefaultList = createDefaultSalaryList(currentYear)
+            const defaultList = isManualCandidate
+              ? rawDefaultList.map((s) => ({
+                  ...s,
+                  minimum_wage: getLinkedEmployerManualWage(s, loadedEmpsForSync),
+                  minimum_wage_state: '',
+                  minimum_wage_effective_month: null,
+                  minimum_wage_effective_year: null,
+                  min_wage_loading: false,
+                  min_wage_error: null,
+                }))
+              : rawDefaultList
             setSalaryDetailList(defaultList)
-            if (!isMinimumWageExemptState(detail?.state_name || sel.state || '')) {
+            if (!isManualCandidate) {
               defaultList.forEach((s) => {
                 fetchMinimumWageForRow(s.id, s.month, s.year, candidateId)
               })
@@ -1668,7 +1690,7 @@ export default function L1Home() {
 
   function handleUpdateEmployerField(id, field, value) {
     if (isAuditFinalized) return
-    const actualVal = typeof value === 'string' ? value : (value?.target?.value ?? (value || ''))
+    const actualVal = typeof value === 'string' || typeof value === 'number' ? value : (value?.target?.value ?? '')
     if (field === 'monthly_ctc' || field === 'place_of_work') {
       setCtcNotice(null)
     }
@@ -1677,7 +1699,10 @@ export default function L1Home() {
     )
     scheduleAutosave()
 
-    if (field === 'place_of_work') {
+    if (field === 'minimum_wages' && isManualMinWageCandidate) {
+      const curEmps = employerListRef.current || []
+      setSalaryDetailList((prev) => syncSalaryRowsWithEmployerManualWage(prev, id, curEmps, actualVal))
+    } else if (field === 'place_of_work') {
       const trimmedVal = (actualVal || '').trim()
       const isLoading = !isManualMinWageCandidate && trimmedVal.length >= 2
       const curEmps = employerListRef.current || []
@@ -1767,6 +1792,9 @@ export default function L1Home() {
     const nextPeriod = calculateNextSalaryPeriodForEmployer(defaultEmpId, salaryDetailList, currentYear)
     const nextMonth = nextPeriod.month
     const nextYear = nextPeriod.year
+    const linkedEmpWage = isManualMinWageCandidate
+      ? getLinkedEmployerManualWage({ employer_id: defaultEmpId }, employerList)
+      : ''
 
     const newId = `sal_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`
     const newRow = {
@@ -1783,7 +1811,7 @@ export default function L1Home() {
       deductions: '',
       net_salary: '',
       bank_name: '',
-      minimum_wage: '',
+      minimum_wage: linkedEmpWage,
       minimum_wage_state: '',
       minimum_wage_effective_month: null,
       minimum_wage_effective_year: null,
@@ -1791,7 +1819,9 @@ export default function L1Home() {
       min_wage_error: null,
     }
     setSalaryDetailList((prev) => [...prev, newRow])
-    fetchMinimumWageForRow(newId, nextMonth, nextYear, sel.cand, undefined, true)
+    if (!isManualMinWageCandidate) {
+      fetchMinimumWageForRow(newId, nextMonth, nextYear, sel.cand, undefined, true)
+    }
 
     // Requirement 3: Automatically synchronize newly added salary records to Salary Slips & Bank Statements
     const slotId = `slot_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`
@@ -1867,6 +1897,14 @@ export default function L1Home() {
           if (g > 0) {
             updated.net_salary = Math.max(0, g - d).toString()
           }
+        }
+        if (field === 'employer_id' && isManualMinWageCandidate) {
+          updated.minimum_wage = getLinkedEmployerManualWage({ employer_id: value }, employerListRef.current || employerList)
+          updated.minimum_wage_state = ''
+          updated.minimum_wage_effective_month = null
+          updated.minimum_wage_effective_year = null
+          updated.min_wage_loading = false
+          updated.min_wage_error = null
         }
         return updated
       })
@@ -5215,7 +5253,17 @@ export default function L1Home() {
 
                             <div className="l1-salary-col">
                               <label className="l1-salary-label">
-                                Min Wage (₹) <span className="l1-calc-tag">Auto</span>
+                                Min Wage (₹){' '}
+                                {isManualMinWageCandidate ? (
+                                  <span
+                                    className="l1-calc-tag"
+                                    style={{ backgroundColor: '#EFF6FF', color: '#1D4ED8' }}
+                                  >
+                                    Manual
+                                  </span>
+                                ) : (
+                                  <span className="l1-calc-tag">Auto</span>
+                                )}
                               </label>
                               <input
                                 type="text"
@@ -5224,7 +5272,11 @@ export default function L1Home() {
                                 readOnly
                                 tabIndex={-1}
                                 value={
-                                  sal.min_wage_loading
+                                  isManualMinWageCandidate
+                                    ? sal.minimum_wage !== '' && sal.minimum_wage != null && !isNaN(Number(sal.minimum_wage))
+                                      ? `₹${Number(sal.minimum_wage).toLocaleString('en-IN')}`
+                                      : '—'
+                                    : sal.min_wage_loading
                                     ? 'Fetching...'
                                     : sal.minimum_wage
                                     ? `₹${Number(sal.minimum_wage).toLocaleString('en-IN')}`
@@ -5233,7 +5285,9 @@ export default function L1Home() {
                                     : '—'
                                 }
                                 title={
-                                  sal.min_wage_error
+                                  isManualMinWageCandidate
+                                    ? 'Synced from Employer Manual Minimum Wages (Section 2)'
+                                    : sal.min_wage_error
                                     ? sal.min_wage_error
                                     : sal.minimum_wage_effective_month && sal.minimum_wage_effective_year
                                     ? `Semi-skilled revision: ${MONTH_NAMES[sal.minimum_wage_effective_month - 1]?.slice(0, 3)} ${sal.minimum_wage_effective_year} (${sal.minimum_wage_state || ''})`

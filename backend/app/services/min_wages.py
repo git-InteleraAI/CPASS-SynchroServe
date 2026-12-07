@@ -202,16 +202,35 @@ def apply_authoritative_employer_and_salary_wages(
 
     # If only 1 employer exists, map fallback only if identified or legacy
     single_emp_state = None
+    single_emp_manual_wage = None
+    emp_manual_wage_map: dict[str, Any] = {}
+    for emp_copy in enriched_employers:
+        eid = str(emp_copy.get("id") or emp_copy.get("employer_id") or "")
+        if eid:
+            emp_manual_wage_map[eid] = emp_copy.get("minimum_wages")
+
     if len(enriched_employers) == 1:
         first_emp_id = str(enriched_employers[0].get("id") or "")
         first_status = emp_status_map.get(first_emp_id)
         if first_status in ("IDENTIFIED", "LEGACY_FALLBACK"):
             single_emp_state = emp_state_map.get(first_emp_id) or enriched_employers[0].get("work_state")
+        single_emp_manual_wage = enriched_employers[0].get("minimum_wages")
 
     enriched_salaries: list[dict[str, Any]] = []
     for sal in salary_entries:
         sal_copy = dict(sal)
         sal_emp_id = str(sal_copy.get("employer_id") or "")
+
+        if is_exempt:
+            if sal_emp_id in emp_manual_wage_map:
+                sal_copy["minimum_wage"] = emp_manual_wage_map[sal_emp_id]
+            elif len(enriched_employers) == 1:
+                sal_copy["minimum_wage"] = single_emp_manual_wage
+            sal_copy["minimum_wage_state"] = None
+            sal_copy["minimum_wage_effective_month"] = None
+            sal_copy["minimum_wage_effective_year"] = None
+            enriched_salaries.append(sal_copy)
+            continue
         
         # State resolution: associated employer's work_state
         sal_emp_status = emp_status_map.get(sal_emp_id)

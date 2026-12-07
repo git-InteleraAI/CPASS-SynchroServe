@@ -4,6 +4,8 @@ import {
   getImmediateInvalidatedSalaryRows,
   syncSalaryRowsOnLocationDetection,
   determineSalaryRowState,
+  getLinkedEmployerManualWage,
+  syncSalaryRowsWithEmployerManualWage,
 } from './salaryWageSyncHelper.js'
 
 function runTests() {
@@ -151,6 +153,49 @@ function runTests() {
     assert.strictEqual(stateIdent.targetState, 'TELANGANA')
     assert.strictEqual(stateIdent.error, null)
     console.log('✓ Test 7: determineSalaryRowState boundary check passed')
+  }
+
+  // Test 8: Manual Minimum Wage sync (single & multi-employer) preserves unrelated salary fields
+  {
+    const employers = [
+      { id: 'emp_1', employer_name: 'Chennai Auto', minimum_wages: '15890' },
+      { id: 'emp_2', employer_name: 'Pondy Tech', minimum_wages: '17200' },
+    ]
+    const salaryRows = [
+      { id: 's1', employer_id: 'emp_1', gross_salary: '16000', net_salary: '15000', bank_name: 'SBI', minimum_wage: '14900', minimum_wage_state: 'TAMIL NADU' },
+      { id: 's2', employer_id: 'emp_1', gross_salary: '16500', net_salary: '15500', bank_name: 'SBI', minimum_wage: '', minimum_wage_state: '' },
+      { id: 's3', employer_id: 'emp_2', gross_salary: '18000', net_salary: '17000', bank_name: 'HDFC', minimum_wage: '13800', minimum_wage_state: 'PUDUCHERRY' },
+    ]
+
+    assert.strictEqual(getLinkedEmployerManualWage(salaryRows[0], employers), '15890')
+    assert.strictEqual(getLinkedEmployerManualWage(salaryRows[2], employers), '17200')
+
+    const syncedEmp1 = syncSalaryRowsWithEmployerManualWage(salaryRows, 'emp_1', employers, '15890')
+    assert.strictEqual(syncedEmp1[0].minimum_wage, '15890')
+    assert.strictEqual(syncedEmp1[0].minimum_wage_state, '')
+    assert.strictEqual(syncedEmp1[0].gross_salary, '16000')
+    assert.strictEqual(syncedEmp1[0].bank_name, 'SBI')
+    assert.strictEqual(syncedEmp1[1].minimum_wage, '15890')
+    // emp_2 row untouched
+    assert.strictEqual(syncedEmp1[2].minimum_wage, '13800')
+
+    // Clearing emp_1 manual wage clears linked salary rows without leaving stale AUTO wage
+    const clearedEmp1 = syncSalaryRowsWithEmployerManualWage(syncedEmp1, 'emp_1', employers, '')
+    assert.strictEqual(clearedEmp1[0].minimum_wage, '')
+    assert.strictEqual(clearedEmp1[1].minimum_wage, '')
+    assert.strictEqual(clearedEmp1[2].minimum_wage, '13800')
+
+    // Single-employer dossier with legacy/mismatched employer_id on salary rows & '00000'/0 values
+    const singleEmp = [{ id: 'emp_999', employer_name: 'Chennai Auto', minimum_wages: '00000' }]
+    const legacySalRows = [
+      { id: 's1', employer_id: 'emp_1', minimum_wage: '152830', gross_salary: '16000' },
+      { id: 's2', employer_id: '', minimum_wage: '152830', gross_salary: '16500' },
+    ]
+    const syncedZero = syncSalaryRowsWithEmployerManualWage(legacySalRows, 'emp_999', singleEmp, '00000')
+    assert.strictEqual(syncedZero[0].minimum_wage, '00000')
+    assert.strictEqual(syncedZero[1].minimum_wage, '00000')
+    assert.strictEqual(syncedZero[0].gross_salary, '16000')
+    console.log('✓ Test 8: Manual Minimum Wage multi-employer & single-employer legacy ID sync passed')
   }
 
   console.log('All salaryWageSyncHelper tests passed successfully!')

@@ -618,6 +618,9 @@ def test_tamil_nadu_and_puducherry_manual_minimum_wage_preserved_without_lookup(
             )
             save_audit_draft(candidate_id=cid, payload=draft_req, user=c_user)
             assert saved_update["employer_details"][0]["minimum_wages"] == manual_wage
+            for sal in saved_update["salary_details"]:
+                assert sal["minimum_wage"] == manual_wage
+                assert sal["minimum_wage_state"] is None
 
             # 2. Submit with manual wage (even when manual_wage 18,500 > monthly_ctc 9,500 or manual_wage is None)
             sub_req = SubmitAuditRequest(
@@ -628,5 +631,32 @@ def test_tamil_nadu_and_puducherry_manual_minimum_wage_preserved_without_lookup(
             res = submit_audit(candidate_id=cid, payload=sub_req, user=c_user)
             assert res["audit"]["audit_status"] == "SUBMITTED"
             assert saved_update["employer_details"][0]["minimum_wages"] == manual_wage
+            for sal in saved_update["salary_details"]:
+                assert sal["minimum_wage"] == manual_wage
+                assert sal["minimum_wage_state"] is None
             mock_date_lookup.assert_not_called()
             mock_period_lookup.assert_not_called()
+
+
+def test_tamil_nadu_multi_employer_manual_wage_sync():
+    """Multiple employers in Tamil Nadu sync their respective manual minimum_wages to linked salary rows."""
+    from app.services.min_wages import apply_authoritative_employer_and_salary_wages
+
+    cand = {"candidate_id": 88018, "state_name": "Tamil Nadu"}
+    employers = [
+        {"id": "emp_1", "employer_name": "Chennai Auto", "place_of_work": "Tamil Nadu", "minimum_wages": 15890.0},
+        {"id": "emp_2", "employer_name": "Madurai Textiles", "place_of_work": "Tamil Nadu", "minimum_wages": 17200.0},
+    ]
+    salaries = [
+        {"id": "s1", "employer_id": "emp_1", "month": 4, "year": 2025, "gross_salary": 16000.0, "minimum_wage": 14900.0},
+        {"id": "s2", "employer_id": "emp_1", "month": 5, "year": 2025, "gross_salary": 16000.0, "minimum_wage": None},
+        {"id": "s3", "employer_id": "emp_2", "month": 6, "year": 2025, "gross_salary": 18000.0, "minimum_wage": 14900.0},
+    ]
+    out_emps, out_sals = apply_authoritative_employer_and_salary_wages(cand, employers, salaries, strict=True)
+    assert out_emps[0]["minimum_wages"] == 15890.0
+    assert out_emps[1]["minimum_wages"] == 17200.0
+    assert out_sals[0]["minimum_wage"] == 15890.0
+    assert out_sals[0]["gross_salary"] == 16000.0
+    assert out_sals[1]["minimum_wage"] == 15890.0
+    assert out_sals[2]["minimum_wage"] == 17200.0
+    assert out_sals[2]["gross_salary"] == 18000.0
