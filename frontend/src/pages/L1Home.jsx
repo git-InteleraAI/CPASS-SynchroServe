@@ -41,6 +41,7 @@ import {
   validateEmployerMonthlyCTC,
   formatShortCtcNotice,
   formatApptDateForBackend,
+  isMinimumWageExemptState,
 } from '../lib/courseDurationHelper'
 import PlaceOfWorkDropdown from '../components/PlaceOfWorkDropdown'
 
@@ -620,6 +621,7 @@ export default function L1Home() {
   )
 
   const isAuditSubmitted = isAuditFinalized
+  const isManualMinWageCandidate = isMinimumWageExemptState(candDetail?.state_name || sel.state || '')
 
 
 
@@ -1152,15 +1154,19 @@ export default function L1Home() {
                 : null,
             }))
             setEmployerList(loadedEmployers)
-            loadedEmployers.forEach((e) => {
-              if (e.place_of_work && (!e.work_state || e.minimum_wages === '' || e.minimum_wages == null)) {
-                detectLocationAndFetchEmployerWage(e.id, e.place_of_work, e.appointment_date, candidateId)
-              }
-            })
+            const isManualCandidate = isMinimumWageExemptState(detail?.state_name || sel.state || '')
+            if (!isManualCandidate) {
+              loadedEmployers.forEach((e) => {
+                if (e.place_of_work && (!e.work_state || e.minimum_wages === '' || e.minimum_wages == null)) {
+                  detectLocationAndFetchEmployerWage(e.id, e.place_of_work, e.appointment_date, candidateId)
+                }
+              })
+            }
           } else {
             const defEmp = createDefaultEmployer(detail, 'emp_1')
             setEmployerList([defEmp])
-            if (defEmp.place_of_work) {
+            const isManualCandidate = isMinimumWageExemptState(detail?.state_name || sel.state || '')
+            if (!isManualCandidate && defEmp.place_of_work) {
               detectLocationAndFetchEmployerWage(defEmp.id, defEmp.place_of_work, defEmp.appointment_date, candidateId)
             }
           }
@@ -1233,9 +1239,11 @@ export default function L1Home() {
           } else {
             const defaultList = createDefaultSalaryList(currentYear)
             setSalaryDetailList(defaultList)
-            defaultList.forEach((s) => {
-              fetchMinimumWageForRow(s.id, s.month, s.year, candidateId)
-            })
+            if (!isMinimumWageExemptState(detail?.state_name || sel.state || '')) {
+              defaultList.forEach((s) => {
+                fetchMinimumWageForRow(s.id, s.month, s.year, candidateId)
+              })
+            }
             setSalaryRows(createDefaultRows(0))
             setBankRows(createDefaultRows(0))
           }
@@ -1266,9 +1274,11 @@ export default function L1Home() {
             setEmployerList([createDefaultEmployer(detail)])
             const defaultList = createDefaultSalaryList(currentYear)
             setSalaryDetailList(defaultList)
-            defaultList.forEach((s) => {
-              fetchMinimumWageForRow(s.id, s.month, s.year, candidateId)
-            })
+            if (!isMinimumWageExemptState(detail?.state_name || sel.state || '')) {
+              defaultList.forEach((s) => {
+                fetchMinimumWageForRow(s.id, s.month, s.year, candidateId)
+              })
+            }
             setSalaryRows(createDefaultRows(0))
             setBankRows(createDefaultRows(0))
             setDocumentAudit(createDefaultDocAudit())
@@ -1388,6 +1398,7 @@ export default function L1Home() {
   const fetchMinimumWageForRow = useCallback(async (rowId, month, year, candidateId, explicitState, shouldAutosave = false) => {
     const cId = candidateId || sel.cand
     if (!cId || !month || !year) return
+    if (isMinimumWageExemptState(candDetail?.state_name || sel.state || '')) return
 
     const m = parseInt(month, 10)
     const y = parseInt(year, 10)
@@ -1471,7 +1482,7 @@ export default function L1Home() {
         )
       )
     }
-  }, [sel.cand, scheduleAutosave])
+  }, [sel.cand, candDetail?.state_name, sel.state, scheduleAutosave])
 
   // --- Location & Employer Minimum Wage Handler ---
   const detectLocationAndFetchEmployerWage = useCallback(async (empId, locationText, apptDate, candidateId, shouldAutosave = false) => {
@@ -1552,30 +1563,33 @@ export default function L1Home() {
       if (employerLocationSeqRef.current[empId] !== seq) return
 
       // If location detection succeeded and state was identified
+      const isManualCandidate = isMinimumWageExemptState(candDetail?.state_name || sel.state || '')
       if (detRes && detRes.status === 'IDENTIFIED' && detRes.detected_state) {
-        if (formattedApptDate && cId) {
-          try {
-            const wageRes = await api(
-              '/minimum-wages/employer-wage',
-              {
-                candidate_id: cId,
-                appointment_date: formattedApptDate,
-                state: detRes.detected_state,
-              },
-              { timeout: 15000 }
-            )
-            if (employerLocationSeqRef.current[empId] !== seq) return
-            fetchedWage = wageRes.minimum_wage
-            fetchedMonth = wageRes.effective_month
-            fetchedYear = wageRes.effective_year
-          } catch (wErr) {
-            if (employerLocationSeqRef.current[empId] !== seq) return
-            wageError = wErr.message || 'Wage lookup failed'
+        if (!isManualCandidate) {
+          if (formattedApptDate && cId) {
+            try {
+              const wageRes = await api(
+                '/minimum-wages/employer-wage',
+                {
+                  candidate_id: cId,
+                  appointment_date: formattedApptDate,
+                  state: detRes.detected_state,
+                },
+                { timeout: 15000 }
+              )
+              if (employerLocationSeqRef.current[empId] !== seq) return
+              fetchedWage = wageRes.minimum_wage
+              fetchedMonth = wageRes.effective_month
+              fetchedYear = wageRes.effective_year
+            } catch (wErr) {
+              if (employerLocationSeqRef.current[empId] !== seq) return
+              wageError = wErr.message || 'Wage lookup failed'
+            }
+          } else if (!formattedApptDate) {
+            wageError = 'Appointment date required'
           }
-        } else if (!formattedApptDate) {
-          wageError = 'Appointment date required'
         }
-      } else if (detRes && detRes.status === 'UNSUPPORTED_STATE') {
+      } else if (!isManualCandidate && detRes && detRes.status === 'UNSUPPORTED_STATE') {
         wageError = 'State wage data unavailable. Course minimum applies.'
       } else if (detRes && detRes.status === 'AMBIGUOUS') {
         wageError = 'Ambiguous location: please select specific state'
@@ -1592,12 +1606,12 @@ export default function L1Home() {
             work_state_detection_status: detRes?.status || (locationError ? 'ERROR' : null),
             work_state_message: detRes?.message || locationError || null,
             work_state_candidates: detRes?.candidate_states || [],
-            minimum_wages: fetchedWage,
-            minimum_wages_effective_month: fetchedMonth,
-            minimum_wages_effective_year: fetchedYear,
+            minimum_wages: isManualCandidate ? e.minimum_wages : fetchedWage,
+            minimum_wages_effective_month: isManualCandidate ? e.minimum_wages_effective_month : fetchedMonth,
+            minimum_wages_effective_year: isManualCandidate ? e.minimum_wages_effective_year : fetchedYear,
             location_loading: false,
             employer_wage_loading: false,
-            employer_wage_error: wageError || locationError,
+            employer_wage_error: isManualCandidate ? null : (wageError || locationError),
           }
         })
       )
@@ -1650,7 +1664,7 @@ export default function L1Home() {
         )
       }
     }
-  }, [sel.cand, candDetail?.appointed_date, scheduleAutosave, fetchMinimumWageForRow])
+  }, [sel.cand, candDetail?.appointed_date, candDetail?.state_name, sel.state, scheduleAutosave, fetchMinimumWageForRow])
 
   function handleUpdateEmployerField(id, field, value) {
     if (isAuditFinalized) return
@@ -1665,41 +1679,45 @@ export default function L1Home() {
 
     if (field === 'place_of_work') {
       const trimmedVal = (actualVal || '').trim()
-      const isLoading = trimmedVal.length >= 2
+      const isLoading = !isManualMinWageCandidate && trimmedVal.length >= 2
       const curEmps = employerListRef.current || []
 
-      // Invalidate employer-level wage and status immediately
+      // Invalidate employer-level wage and status immediately (unless manual minimum-wage candidate)
       setEmployerList((prev) =>
         prev.map((e) =>
           e.id === id
             ? {
                 ...e,
-                location_loading: isLoading,
+                location_loading: trimmedVal.length >= 2,
                 employer_wage_loading: isLoading,
-                employer_wage_error: e.work_state_detection_status === 'UNSUPPORTED_STATE'
-                ? 'State wage data unavailable. Course minimum applies.'
-                : null,
+                employer_wage_error: isManualMinWageCandidate
+                  ? null
+                  : e.work_state_detection_status === 'UNSUPPORTED_STATE'
+                  ? 'State wage data unavailable. Course minimum applies.'
+                  : null,
                 work_state: null,
                 work_state_detection_status: null,
                 work_state_message: null,
                 work_state_candidates: [],
-                minimum_wages: null,
-                minimum_wages_effective_month: null,
-                minimum_wages_effective_year: null,
+                minimum_wages: isManualMinWageCandidate ? e.minimum_wages : null,
+                minimum_wages_effective_month: isManualMinWageCandidate ? e.minimum_wages_effective_month : null,
+                minimum_wages_effective_year: isManualMinWageCandidate ? e.minimum_wages_effective_year : null,
               }
             : e
         )
       )
 
       // Immediately invalidate linked salary rows and set loading state
-      setSalaryDetailList((prev) => {
-        prev.forEach((s) => {
-          if (isSalaryLinkedToEmployer(s, id, curEmps)) {
-            wageRequestSeqRef.current[s.id] = (wageRequestSeqRef.current[s.id] || 0) + 1
-          }
+      if (!isManualMinWageCandidate) {
+        setSalaryDetailList((prev) => {
+          prev.forEach((s) => {
+            if (isSalaryLinkedToEmployer(s, id, curEmps)) {
+              wageRequestSeqRef.current[s.id] = (wageRequestSeqRef.current[s.id] || 0) + 1
+            }
+          })
+          return getImmediateInvalidatedSalaryRows(prev, id, curEmps, isLoading)
         })
-        return getImmediateInvalidatedSalaryRows(prev, id, curEmps, isLoading)
-      })
+      }
 
       if (locationDebounceTimersRef.current[id]) {
         clearTimeout(locationDebounceTimersRef.current[id])
@@ -1712,6 +1730,7 @@ export default function L1Home() {
         detectLocationAndFetchEmployerWage(id, actualVal, apptDateToUse, sel.cand, true)
       }, delay)
     } else if (field === 'appointment_date') {
+      if (isManualMinWageCandidate) return
       const curEmp = (employerListRef.current || []).find((e) => e.id === id)
       if (actualVal && curEmp?.work_state && curEmp?.work_state_detection_status === 'IDENTIFIED') {
         detectLocationAndFetchEmployerWage(id, curEmp.place_of_work, actualVal, sel.cand, true)
@@ -4809,62 +4828,97 @@ export default function L1Home() {
                               })()}
                             </td>
                             <td>
-                              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                                <input
-                                  type="text"
-                                  readOnly
-                                  placeholder="Auto"
-                                  value={
-                                    emp.employer_wage_loading
-                                      ? 'Fetching...'
-                                      : emp.minimum_wages != null
-                                      ? `₹${Number(emp.minimum_wages).toLocaleString('en-IN')}`
-                                      : '—'
-                                  }
-                                  disabled={isAuditSubmitted}
-                                  title={
-                                    emp.work_state_detection_status === 'UNSUPPORTED_STATE'
-                                      ? 'State wage data unavailable. Course minimum applies.'
-                                      : emp.work_state
-                                      ? `Statutory Semi-Skilled Minimum Wage for ${emp.work_state} at appointment date`
-                                      : 'Requires Place of Work & Appointment Date'
-                                  }
-                                  style={{
-                                    backgroundColor: '#F3F4F6',
-                                    color: emp.minimum_wages != null ? '#1F2937' : '#9CA3AF',
-                                    cursor: 'not-allowed',
-                                    fontWeight: emp.minimum_wages != null ? 600 : 400,
-                                    paddingRight: '44px',
-                                  }}
-                                />
-                                <span
-                                  style={{
-                                    position: 'absolute',
-                                    right: '6px',
-                                    fontSize: '10px',
-                                    fontWeight: 700,
-                                    letterSpacing: '0.5px',
-                                    backgroundColor: emp.minimum_wages != null ? '#DEF7EC' : '#E5E7EB',
-                                    color: emp.minimum_wages != null ? '#03543F' : '#6B7280',
-                                    borderRadius: '3px',
-                                    padding: '1px 5px',
-                                    pointerEvents: 'none',
-                                  }}
-                                >
-                                  AUTO
-                                </span>
-                              </div>
-                              {emp.employer_wage_error && (
-                                <div
-                                  style={{
-                                    fontSize: '10px',
-                                    color: emp.work_state_detection_status === 'UNSUPPORTED_STATE' ? '#B45309' : '#DC2626',
-                                    marginTop: '2px',
-                                    lineHeight: '1.25',
-                                  }}
-                                >
-                                  {emp.employer_wage_error}
+                              {isManualMinWageCandidate ? (
+                                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    placeholder="0"
+                                    value={emp.minimum_wages ?? ''}
+                                    onChange={(e) => handleUpdateEmployerField(emp.id, 'minimum_wages', e.target.value)}
+                                    disabled={isAuditSubmitted}
+                                    title="Manual minimum wage entry (for record-keeping)"
+                                    style={{
+                                      paddingRight: '58px',
+                                    }}
+                                  />
+                                  <span
+                                    style={{
+                                      position: 'absolute',
+                                      right: '6px',
+                                      fontSize: '10px',
+                                      fontWeight: 700,
+                                      letterSpacing: '0.5px',
+                                      backgroundColor: '#EFF6FF',
+                                      color: '#1D4ED8',
+                                      borderRadius: '3px',
+                                      padding: '1px 5px',
+                                      pointerEvents: 'none',
+                                    }}
+                                  >
+                                    MANUAL
+                                  </span>
                                 </div>
+                              ) : (
+                                <>
+                                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                                    <input
+                                      type="text"
+                                      readOnly
+                                      placeholder="Auto"
+                                      value={
+                                        emp.employer_wage_loading
+                                          ? 'Fetching...'
+                                          : emp.minimum_wages != null
+                                          ? `₹${Number(emp.minimum_wages).toLocaleString('en-IN')}`
+                                          : '—'
+                                      }
+                                      disabled={isAuditSubmitted}
+                                      title={
+                                        emp.work_state_detection_status === 'UNSUPPORTED_STATE'
+                                          ? 'State wage data unavailable. Course minimum applies.'
+                                          : emp.work_state
+                                          ? `Statutory Semi-Skilled Minimum Wage for ${emp.work_state} at appointment date`
+                                          : 'Requires Place of Work & Appointment Date'
+                                      }
+                                      style={{
+                                        backgroundColor: '#F3F4F6',
+                                        color: emp.minimum_wages != null ? '#1F2937' : '#9CA3AF',
+                                        cursor: 'not-allowed',
+                                        fontWeight: emp.minimum_wages != null ? 600 : 400,
+                                        paddingRight: '44px',
+                                      }}
+                                    />
+                                    <span
+                                      style={{
+                                        position: 'absolute',
+                                        right: '6px',
+                                        fontSize: '10px',
+                                        fontWeight: 700,
+                                        letterSpacing: '0.5px',
+                                        backgroundColor: emp.minimum_wages != null ? '#DEF7EC' : '#E5E7EB',
+                                        color: emp.minimum_wages != null ? '#03543F' : '#6B7280',
+                                        borderRadius: '3px',
+                                        padding: '1px 5px',
+                                        pointerEvents: 'none',
+                                      }}
+                                    >
+                                      AUTO
+                                    </span>
+                                  </div>
+                                  {emp.employer_wage_error && (
+                                    <div
+                                      style={{
+                                        fontSize: '10px',
+                                        color: emp.work_state_detection_status === 'UNSUPPORTED_STATE' ? '#B45309' : '#DC2626',
+                                        marginTop: '2px',
+                                        lineHeight: '1.25',
+                                      }}
+                                    >
+                                      {emp.employer_wage_error}
+                                    </div>
+                                  )}
+                                </>
                               )}
                             </td>
                             {!isAuditSubmitted && employerList.length > 1 && (

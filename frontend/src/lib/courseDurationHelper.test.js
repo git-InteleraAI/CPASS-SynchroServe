@@ -476,6 +476,19 @@ function runTests() {
     console.log('✓ Test Case O: Andhra Pradesh & Karnataka remain blocked below statutory wage passed')
   }
 
+  // Test Case P: Blank manual Minimum Wages does not block TN or Puducherry submission
+  {
+    const courseInfo = { months: 6, label: '6 Months', minimum_ctc: 8000 }
+    const tnBlank = validateEmployerMonthlyCTC(9000, courseInfo, '', 'Chennai Corp', { candidateState: 'Tamil Nadu' })
+    assert.strictEqual(tnBlank.isValid, true)
+    assert.strictEqual(tnBlank.stateMinWage, null)
+
+    const pyBlank = validateEmployerMonthlyCTC(9000, courseInfo, null, 'Pondy Corp', { candidateState: 'Puducherry' })
+    assert.strictEqual(pyBlank.isValid, true)
+    assert.strictEqual(pyBlank.stateMinWage, null)
+    console.log('✓ Test Case P: Blank manual Minimum Wages does not block TN & Puducherry passed')
+  }
+
   console.log('All courseDurationHelper tests passed successfully!')
 }
 
