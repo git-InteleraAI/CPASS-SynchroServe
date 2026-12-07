@@ -15,6 +15,7 @@ from postgrest.exceptions import APIError
 
 from ..auth import get_candidate_state, resolve_state
 from ..db import TRANSIENT_ERRORS, retry_read_query, supabase
+from .course_duration import is_minimum_wage_exempt_state
 from .location_detector import LocationDetectionResult, detect_work_state
 
 logger = logging.getLogger("cpass.min_wages")
@@ -133,8 +134,13 @@ def apply_authoritative_employer_and_salary_wages(
     """Enrich employers with detected work_state & appointment minimum wage, and enrich salary rows
     using their associated employer's detected work state.
 
+    For minimum-wage-exempt states (Tamil Nadu, Puducherry), preserves manually entered
+    employer minimum_wages without triggering statutory wage lookups.
     Never substitutes candidate beneficiary state if employer location is missing or unsupported.
     """
+    cand_state = get_candidate_state(candidate)
+    is_exempt = is_minimum_wage_exempt_state(cand_state)
+
     enriched_employers: list[dict[str, Any]] = []
     emp_state_map: dict[str, str] = {}
     emp_status_map: dict[str, str] = {}
@@ -152,26 +158,28 @@ def apply_authoritative_employer_and_salary_wages(
             if det.status == "IDENTIFIED" and det.detected_state:
                 emp_state_map[emp_id] = det.detected_state
                 emp_status_map[emp_id] = "IDENTIFIED"
-                appt_date = emp_copy.get("appointment_date")
-                if appt_date:
-                    try:
-                        wage_info = lookup_minimum_wage_for_date(det.detected_state, appt_date)
-                        if wage_info:
-                            emp_copy["minimum_wages"] = wage_info["minimum_wage"]
-                            emp_copy["minimum_wages_effective_month"] = wage_info["effective_month"]
-                            emp_copy["minimum_wages_effective_year"] = wage_info["effective_year"]
-                        else:
+                if not is_exempt:
+                    appt_date = emp_copy.get("appointment_date")
+                    if appt_date:
+                        try:
+                            wage_info = lookup_minimum_wage_for_date(det.detected_state, appt_date)
+                            if wage_info:
+                                emp_copy["minimum_wages"] = wage_info["minimum_wage"]
+                                emp_copy["minimum_wages_effective_month"] = wage_info["effective_month"]
+                                emp_copy["minimum_wages_effective_year"] = wage_info["effective_year"]
+                            else:
+                                emp_copy["minimum_wages"] = None
+                        except Exception as exc:
+                            logger.warning("Failed to lookup minimum wage for employer %s (%s, %s): %s", emp_id, det.detected_state, appt_date, exc)
                             emp_copy["minimum_wages"] = None
-                    except Exception as exc:
-                        logger.warning("Failed to lookup minimum wage for employer %s (%s, %s): %s", emp_id, det.detected_state, appt_date, exc)
+                    else:
                         emp_copy["minimum_wages"] = None
-                else:
-                    emp_copy["minimum_wages"] = None
             else:
                 emp_status_map[emp_id] = det.status
-                emp_copy["minimum_wages"] = None
-                emp_copy["minimum_wages_effective_month"] = None
-                emp_copy["minimum_wages_effective_year"] = None
+                if not is_exempt:
+                    emp_copy["minimum_wages"] = None
+                    emp_copy["minimum_wages_effective_month"] = None
+                    emp_copy["minimum_wages_effective_year"] = None
                 if strict and det.status == "AMBIGUOUS":
                     raise ValueError(
                         f"Employer '{emp_copy.get('employer_name')}' place of work '{place}' is ambiguous ({', '.join(det.candidate_states)}). Please specify state or district."
@@ -219,7 +227,7 @@ def apply_authoritative_employer_and_salary_wages(
         m = sal_copy.get("month")
         y = sal_copy.get("year")
 
-        if m and y:
+        if m and y and not is_exempt:
             try:
                 m_int = int(m)
                 y_int = int(y)
@@ -297,7 +305,7 @@ def apply_authoritative_minimum_wages(
         entry_copy = dict(entry)
         m = entry_copy.get("month")
         y = entry_copy.get("year")
-        if m and y:
+        if m and y and not is_exempt:
             try:
                 m_int = int(m)
                 y_int = int(y)

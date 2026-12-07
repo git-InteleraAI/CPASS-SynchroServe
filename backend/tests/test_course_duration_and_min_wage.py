@@ -572,3 +572,61 @@ def test_andhra_pradesh_and_karnataka_below_statutory_wage_still_blocked():
                 submit_audit(candidate_id=cid, payload=req, user=c_user)
             assert exc_info.value.status_code == 400
             assert "Applicable Minimum CTC: ₹14,250" in exc_info.value.detail
+
+
+def test_tamil_nadu_and_puducherry_manual_minimum_wage_preserved_without_lookup():
+    """TN & Puducherry preserve manually entered minimum_wages (including None or > monthly_ctc) and skip statutory lookup."""
+    from app.routers.audits import save_audit_draft, SaveAuditDraftRequest
+
+    for state_label, cid, c_user, manual_wage in [
+        ("Tamil Nadu", 88016, CurrentUser(id="u-tn", email="l1.tn@synchroserve.com", role="L1_COORDINATOR", full_name="TN Coord", assigned_state="TAMIL NADU"), 18500.0),
+        ("Puducherry", 88017, CurrentUser(id="u-py", email="l1.py@synchroserve.com", role="L1_COORDINATOR", full_name="PY Coord", assigned_state="PUDUCHERRY"), None),
+    ]:
+        candidate = {
+            "candidate_id": cid,
+            "candidate_first_name": "Manual",
+            "candidate_last_name": "Wage",
+            "state_name": state_label,
+            "tc_id": 605,
+            "appointed": True,
+            "batch_start_date": "2024-01-01",
+            "batch_end_date": "2024-06-30",  # 6 Months -> ₹8,000 course min
+        }
+        mock_db, saved_update = _make_submit_mock_db(candidate, statutory_wage=14500.0)
+
+        with patch("app.routers.audits.supabase", mock_db), \
+             patch("app.services.min_wages.lookup_minimum_wage_for_date") as mock_date_lookup, \
+             patch("app.services.min_wages.lookup_minimum_wage_for_period") as mock_period_lookup:
+            # 1. Save draft with manual wage
+            draft_req = SaveAuditDraftRequest(
+                candidate_snapshot={},
+                employer_details=[
+                    EmployerEntry(
+                        id="emp_1",
+                        employer_name="Manual Wage Corp",
+                        place_of_work=state_label,
+                        appointment_date="2026-02-01",
+                        monthly_ctc=9500.0,
+                        minimum_wages=manual_wage,
+                    )
+                ],
+                salary_details=[
+                    SalaryEntry(employer_id="emp_1", month=10, year=2026, gross_salary=9500),
+                    SalaryEntry(employer_id="emp_1", month=11, year=2026, gross_salary=9500),
+                    SalaryEntry(employer_id="emp_1", month=12, year=2026, gross_salary=9500),
+                ],
+            )
+            save_audit_draft(candidate_id=cid, payload=draft_req, user=c_user)
+            assert saved_update["employer_details"][0]["minimum_wages"] == manual_wage
+
+            # 2. Submit with manual wage (even when manual_wage 18,500 > monthly_ctc 9,500 or manual_wage is None)
+            sub_req = SubmitAuditRequest(
+                candidate_snapshot={},
+                employer_details=draft_req.employer_details,
+                salary_details=draft_req.salary_details,
+            )
+            res = submit_audit(candidate_id=cid, payload=sub_req, user=c_user)
+            assert res["audit"]["audit_status"] == "SUBMITTED"
+            assert saved_update["employer_details"][0]["minimum_wages"] == manual_wage
+            mock_date_lookup.assert_not_called()
+            mock_period_lookup.assert_not_called()
