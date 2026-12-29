@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from .auth import CurrentUser, get_current_user
 from .config import settings
 from .db import TRANSIENT_ERRORS, close_db_clients
-from .routers import audits, auth, dashboard, documents, duplicates, lookups
+from .routers import audits, auth, ceo_dashboard, dashboard, documents, duplicates, lookups
 
 
 @asynccontextmanager
@@ -28,6 +28,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(ceo_dashboard.router)
 app.include_router(dashboard.router)
 app.include_router(lookups.router)
 app.include_router(duplicates.router)

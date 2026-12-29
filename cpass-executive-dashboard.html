@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CPASS Executive Pipeline</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f5fa;--card:#fff;--ink:#14213d;--muted:#5b6478;--line:#e3e7f0;--brand:#0b5aa6;--red:#d7192d}
+*{box-sizing:border-box;margin:0}
+body{font:14px/1.45 Manrope,system-ui,sans-serif;background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+header{background:var(--card);border-bottom:3px solid var(--brand);padding:14px 24px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+.logo{font-size:22px;font-weight:800;color:var(--brand)}.logo b{color:var(--red)}
+.user{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px}
+button{cursor:pointer;font-weight:700}button.on{background:var(--ink);color:#fff}
+:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+main{max-width:1280px;margin:auto;padding:24px;display:grid;gap:18px}
+nav{display:flex;gap:8px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
+.top{display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:16px}
+h1{font-size:23px}h2{font-size:17px;margin-bottom:12px}p{color:var(--muted)}
+label{display:grid;gap:4px;font-weight:700;font-size:12px;color:var(--muted)}
+select{min-width:200px}.filters{display:flex;gap:12px;flex-wrap:wrap}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--c);border-radius:10px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:76px}
+.card span{font-weight:700;color:var(--muted)}.card strong{font-size:30px;font-weight:800}
+table{width:100%;table-layout:fixed;border-collapse:collapse}
+th,td{padding:11px 6px;text-align:right;border-bottom:1px solid var(--line);overflow-wrap:break-word}
+th{font-size:12px;color:var(--muted);background:#f7f8fc;vertical-align:bottom}
+th:first-child,td:first-child{text-align:left;width:17%;padding-left:12px;font-weight:700}
+tbody tr:hover{background:#eef5fc}tfoot td{font-weight:800;background:#eef1f8}
+@media(max-width:1100px){
+ .cards{grid-template-columns:1fr 1fr}
+ table,tbody,tfoot,tr,td{display:block}thead{display:none}
+ tr{border:1px solid var(--line);border-radius:8px;margin-bottom:10px;overflow:hidden}
+ td,td:first-child{display:flex;justify-content:space-between;width:auto;padding:7px 12px}
+ td::before{content:attr(data-l);color:var(--muted);font-weight:500}
+}
+@media(max-width:480px){.cards{grid-template-columns:1fr}main{padding:14px}select{width:100%}.filters,label{width:100%}}
+</style>
+</head>
+<body>
+<header>
+ <div class="logo">Synchro<b>Serve</b></div>
+ <div class="user"><strong>Chief Executive Officer (L5)</strong><button>Profile</button><button>Password</button><button>Sign out</button></div>
+</header>
+<main>
+ <nav><button class="on">Executive Pipeline</button><button>Candidate Review</button></nav>
+ <section class="panel top">
+  <div><h1>CPASS Executive Pipeline Dashboard</h1><p>Organisation-wide read-only overview of placement audit progression.</p></div>
+  <div class="filters">
+   <label>State<select id="state"><option value="">All States</option></select></label>
+   <label>Project<select id="project"><option>All Projects</option></select></label>
+  </div>
+ </section>
+ <section><h2>Overall Pipeline</h2><div class="cards" id="cards"></div></section>
+ <section class="panel"><h2>State-wise Pipeline</h2>
+  <table><thead><tr id="head"></tr></thead><tbody id="body"></tbody><tfoot id="foot"></tfoot></table>
+ </section>
+</main>
+<script>
+const cols=["Total Candidates","Uploaded","CH Recommended","COPS Verified","BL Approved","CEO Approved","Returned","Rejected","Pending"];
+const colors=["#14213d","#5b47d6","#0b5aa6","#0891b2","#0d9488","#16a34a","#d97706","#d7192d","#64748b"];
+// Sample data from the screenshot. Replace with your API response.
+const data=[
+["Andhra Pradesh",1529,2,0,0,0,0,0,0,1529],
+["Gujarat",431,0,0,0,0,0,0,0,431],
+["Kerala",2006,0,0,0,0,0,0,0,2006],
+["Mizoram",192,0,0,0,0,0,0,0,192],
+["Odisha",642,0,0,0,0,0,0,0,642],
+["Puducherry",150,0,0,0,0,0,0,0,150],
+["Punjab",387,13,13,12,2,0,1,0,386],
+["Rajasthan",849,0,0,0,0,0,0,0,849],
+["Tamil Nadu",178,14,0,0,0,0,3,0,175],
+["Telangana",2353,0,0,0,0,0,0,0,2353],
+["Uttar Pradesh",259,0,0,0,0,0,0,0,259],
+["West Bengal",108,10,0,0,0,0,7,0,101]];
+const $=id=>document.getElementById(id);
+const fmt=n=>n.toLocaleString("en-IN");
+const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Counts from the value now on screen to the new one
+function animate(el,to){
+ cancelAnimationFrame(el.raf);
+ const from=el.val||0,start=performance.now(),ms=still?0:900;
+ (function step(now){
+  const t=ms?Math.min(Math.max((now-start)/ms,0),1):1;
+  el.val=Math.round(from+(to-from)*(1-Math.pow(1-t,3)));
+  el.textContent=fmt(el.val);
+  if(t<1)el.raf=requestAnimationFrame(step);
+ })(start);
+}
+const cell=(label,v)=>`<td data-l="${label}" data-n="${v}">0</td>`;
+function render(){
+ const rows=data.filter(r=>!$("state").value||r[0]===$("state").value);
+ const totals=cols.map((_,i)=>rows.reduce((s,r)=>s+r[i+1],0));
+ totals.forEach((v,i)=>animate($("n"+i),v));
+ $("body").innerHTML=rows.map(r=>`<tr><td data-l="State">${r[0]}</td>${cols.map((c,i)=>cell(c,r[i+1])).join("")}</tr>`).join("");
+ $("foot").innerHTML=`<tr><td data-l="State">${$("state").value?"State Total":"Organisation Total"}</td>${cols.map((c,i)=>cell(c,totals[i])).join("")}</tr>`;
+ document.querySelectorAll("td[data-n]").forEach(td=>animate(td,+td.dataset.n));
+}
+$("cards").innerHTML=cols.map((c,i)=>`<div class="card" style="--c:${colors[i]}"><span>${c}</span><strong id="n${i}">0</strong></div>`).join("");
+$("head").innerHTML=["State",...cols].map(c=>`<th>${c}</th>`).join("");
+data.forEach(r=>$("state").add(new Option(r[0],r[0])));
+$("state").onchange=render;
+render();
+</script>
+</body>
+</html>
