@@ -1,0 +1,43 @@
+.rolling-number {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.rolling-digit-viewport {
+  display: inline-block;
+  position: relative;
+  width: 0.64em;
+  height: 1.2em;
+  line-height: 1.2em;
+  overflow: hidden;
+  vertical-align: bottom;
+  text-align: center;
+}
+
+.rolling-digit-track {
+  display: flex;
+  flex-direction: column;
+  will-change: transform, filter;
+  transform: translate3d(0, 0, 0);
+}
+
+.rolling-digit-track.is-rolling {
+  filter: blur(0.45px);
+}
+
+.rolling-digit-cell {
+  display: block;
+  height: 1.2em;
+  line-height: 1.2em;
+  text-align: center;
+  user-select: none;
+}
+
+.rolling-sep {
+  display: inline-block;
+  line-height: 1.2em;
+  padding: 0 0.02em;
+}
